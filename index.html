@@ -937,7 +937,17 @@ const spanIn = () => (meetSpan ? SPANS[meetSpan] + '以内' : 'すべて');
 let lastLoad = 0;
 
 /* ---------- サーバーとのやりとり ---------- */
-function api(fn, ...args) {
+// 混んでいる（同時に開く人が多い・ほかの人の保存待ち）ときは、少し待って2回までやり直す
+const BUSY = /混んでいます|too many|simultaneous|Lock|ロック|つながりませんでした/i;
+async function api(fn, ...args) {
+  for (let i = 0; ; i++) {
+    try { return await api1(fn, ...args); } catch (e) {
+      if (i >= 2 || !BUSY.test(errMsg(e))) throw e;
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1) + Math.random() * 1500));
+    }
+  }
+}
+function api1(fn, ...args) {
   return new Promise((res, rej) => {
     if (REMOTE) {
       // ログイン情報を送らない（Googleアカウントが2つ以上ログインしていても止まらないように）
