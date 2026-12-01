@@ -2882,8 +2882,9 @@ function renderAttDay() {
   }
   const people = aExpected(s).concat(A.students.filter((m) => !aExpected(s).includes(m) && aAttsOf(s.id).some((a) => a.name === m.name && a.roll)));
   const left = people.filter((m) => !aRollLabel(s, m).r);
-  h += '<div class="lgroup"><h3>点呼（押すたびに 来た → 遅れて来た → 来ていない → 空 と変わります） <small id="aRollSave" class="num" style="font-weight:400;color:var(--muted)">' + (aRollBusy || Object.keys(aRollQ).length ? '保存中…' : '保存済み') + '</small></h3>';
-  h += '<p><button type="button" class="iconbtn" id="aRollRest"' + (left.length ? '' : ' disabled') + '>まだ印のない ' + left.length + ' 人を「来ていない」にする</button></p>';
+  h += '<div class="lgroup"><h3>点呼（押すたびに 来た → 来ていない → 遅れて来た → 空 と変わります） <small id="aRollSave" class="num" style="font-weight:400;color:var(--muted)">' + (aRollBusy || Object.keys(aRollQ).length ? '保存中…' : '保存済み') + '</small></h3>';
+  h += '<p class="arollbar"><button type="button" class="btn primary" id="aRollAll"' + (left.length ? '' : ' disabled') + '>まだ印のない ' + left.length + ' 人をまとめて「来た」にする</button> <button type="button" class="iconbtn" id="aRollRest"' + (left.length ? '' : ' disabled') + '>…「来ていない」にする</button></p>' +
+    '<p class="lead" style="margin-top:0">欠席の連絡がある人は「来ていない」、遅刻の連絡がある人は空のまま（来たら押す）。そのあと、ちがう人だけ押して直します。</p>';
   [4, 3, 2, 1].forEach((gr) => {
     const l = people.filter((m) => gradeAt(m.name, s) === gr);
     if (!l.length) return;
@@ -3069,9 +3070,21 @@ $('#v-att').addEventListener('click', async (e) => {
   if (rb) {
     const s = A.slots.find((x) => x.id === aDay);
     const cur = aRollLabel(s, { name: rb.dataset.roll }).r;
-    const next = { '': '来た', 来た: '遅れて来た', 遅れて来た: '来ていない', 来ていない: '' }[cur];
-    rb.disabled = true;
+    // 時間の流れの順：まず「来た」、来ていなければ「来ていない」、あとから来たら「遅れて来た」
+    const next = { '': '来た', 来た: '来ていない', 来ていない: '遅れて来た', 遅れて来た: '' }[cur];
     aRoll([rb.dataset.roll], next);
+    return;
+  }
+  if (t.id === 'aRollAll') {
+    // まだ印のない人をまとめて：欠席の連絡ありは「来ていない」、遅刻の連絡ありは空のまま（来たら押す）、ほかは「来た」
+    const s = A.slots.find((x) => x.id === aDay);
+    const left = aExpected(s).filter((m) => !aRollLabel(s, m).r);
+    const ansOf = (m) => (aAttsOf(s.id).find((a) => a.name === m.name) || {}).ans;
+    const no = left.filter((m) => ['欠席', '参加できない'].includes(ansOf(m))).map((m) => m.name);
+    const yes = left.filter((m) => !['欠席', '参加できない', '遅刻'].includes(ansOf(m))).map((m) => m.name);
+    if (yes.length) aRoll(yes, '来た');
+    if (no.length) aRoll(no, '来ていない');
+    toast('来た ' + yes.length + '人・来ていない（欠席の連絡あり）' + no.length + '人にしました。ちがう人だけ押して直してください');
     return;
   }
   if (t.id === 'aRollRest') {
