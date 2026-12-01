@@ -2601,8 +2601,19 @@ const gradeName = (g) => (A && A.grades[g]) || '';
 
 async function loadAtt() {
   if (aLoading) return aLoading;
+  if (!A && REMOTE) {  // 前回の中身があれば、すぐ出す
+    const c = store.get('acache', null);
+    if (c && c.u === auth.u && c.k === auth.k && c.A && Date.now() - c.at < 7 * 864e5) { A = c.A; if (view === 'att') renderAtt(); attBadge(); }
+  }
   aLoading = api('attData').then((data) => {
     A = data;
+    store.set('acache', { u: auth.u, k: auth.k, at: Date.now(), A: data });
+    // まだ送っていない点呼の印は、新しい中身の上にもう一度のせる
+    Object.keys(aRollQ).forEach((id) => Object.keys(aRollQ[id]).forEach((v) => aRollQ[id][v].forEach((nm) => {
+      let a = A.atts.find((x) => x.slot === id && x.name === nm);
+      if (!a) { a = { slot: id, name: nm, ans: '', reason: '', time: '', tannin: '', via: '', req: null, judge: '', judgeBy: '', roll: '', rollBy: '' }; A.atts.push(a); }
+      a.roll = v; a.rollBy = v ? A.me.name : '';
+    })));
     if (!aMonth) {
       const t = A.today, d = Number(t.slice(8, 10));
       aMonth = d >= A.rules.slotDueDay - 10 ? ymAdd(ymOf(t), 1) : ymOf(t);  // 月の後半は来月を開く
@@ -2616,9 +2627,11 @@ async function loadAtt() {
 const aMine = (id) => A.atts.find((a) => a.slot === id && a.name === A.me.name);
 const aTMine = (id) => A.teacherAtts.find((a) => a.slot === id && a.name === A.me.name);
 const inSportOf = (name) => A.sports.filter((x) => (A.sportMembers[x] || []).includes(name));
-const gradeOfName = (name) => (name === A.me.name ? A.me.grade : ((A.students.find((m) => m.name === name) || {}).grade || 0));
+// その稽古の日の学年（s.cy＝その日の部の年。12月の代替わりで上がる）
+const kiOfName = (name) => (name === A.me.name ? A.me.ki : ((A.students.find((m) => m.name === name) || {}).ki || 0));
+const gradeAt = (name, s) => { const k = kiOfName(name); const g = k && s.cy ? s.cy - 1999 - k : 0; return g >= 1 && g <= 6 ? g : 0; };
 // 答える必要のある枠か（正規練：名前の学年「学弐練」など。全体練は全員。朝練：競技に入っている人）
-const aNeed = (s, name) => (s.kind === '正規練' ? !(s.grades || []).length || s.grades.includes(gradeOfName(name)) : inSportOf(name).length > 0);
+const aNeed = (s, name) => { const g = gradeAt(name, s); if (g < 1 || g > 4) return false; return s.kind === '正規練' ? !(s.grades || []).length || s.grades.includes(g) : inSportOf(name).length > 0; };
 const aCanSeeAll = () => !A.me.teacher;  // 部員はみんなの答えと理由を見られる
 const aModes = () => {
   const m = [['ans', '回答'], ['cal', 'カレンダー']];
@@ -2711,7 +2724,7 @@ function aCard(s) {
       if (v.ans === '遅刻' || v.ans === '早退') h += '<label>' + (v.ans === '遅刻' ? '来られる時刻' : '出る時刻') + '<input type="time" data-atime value="' + esc(v.time || '') + '"></label>';
       h += '<label class="grow">理由（必須）<input type="text" data-areason maxlength="200" value="' + esc(v.reason || '') + '" placeholder="例：授業（実験）"></label></div>';
     }
-    if (s.kind === '正規練' && (A.me.grade === 2 || A.me.grade === 3)) {
+    if (s.kind === '正規練' && [2, 3].includes(gradeAt(A.me.name, s))) {
       h += '<div class="atan">担任：' + ['できる', 'できない'].map((o) => '<button type="button" data-tan="' + o + '" aria-pressed="' + (v.tannin === o) + '">' + o + '</button>').join('') + '</div>';
     }
   }
@@ -2812,7 +2825,7 @@ function aSummaryText(s) {
   const by = {};
   at.forEach((a) => { by[a.name] = a; });
   const g = {};
-  A.students.forEach((m) => { g[m.name] = m.grade; });
+  A.students.forEach((m) => { g[m.name] = gradeAt(m.name, s); });
   const sortG = (a, b) => (g[b.name] || 0) - (g[a.name] || 0);
   let t = '【' + md(s.date) + ' ' + s.kind + ' ' + aTime(s) + (s.place ? ' ' + s.place : '') + '】\n';
   if (s.kind === '正規練') {
@@ -2869,10 +2882,10 @@ function renderAttDay() {
   }
   const people = aExpected(s).concat(A.students.filter((m) => !aExpected(s).includes(m) && aAttsOf(s.id).some((a) => a.name === m.name && a.roll)));
   const left = people.filter((m) => !aRollLabel(s, m).r);
-  h += '<div class="lgroup"><h3>点呼（押すたびに 来た → 遅れて来た → 来ていない → 空 と変わります）</h3>';
+  h += '<div class="lgroup"><h3>点呼（押すたびに 来た → 遅れて来た → 来ていない → 空 と変わります） <small id="aRollSave" class="num" style="font-weight:400;color:var(--muted)">' + (aRollBusy || Object.keys(aRollQ).length ? '保存中…' : '保存済み') + '</small></h3>';
   h += '<p><button type="button" class="iconbtn" id="aRollRest"' + (left.length ? '' : ' disabled') + '>まだ印のない ' + left.length + ' 人を「来ていない」にする</button></p>';
   [4, 3, 2, 1].forEach((gr) => {
-    const l = people.filter((m) => m.grade === gr);
+    const l = people.filter((m) => gradeAt(m.name, s) === gr);
     if (!l.length) return;
     h += '<h4 class="agr">' + esc(gradeName(gr)) + '（' + l.filter((m) => aRollLabel(s, m).r === '来た' || aRollLabel(s, m).r === '遅れて来た').length + '/' + l.length + '）</h4><div class="aroll">' +
       l.map((m) => { const x = aRollLabel(s, m); return '<button type="button" data-roll="' + esc(m.name) + '" class="r' + ({ 来た: 1, 遅れて来た: 2, 来ていない: 3 }[x.r] || 0) + (x.bad ? ' bad' : '') + '"><b>' + esc(m.name) + '</b><small>' + esc(x.r || '　') + (x.note ? '・' + esc(x.note) : '') + '</small></button>'; }).join('') + '</div>';
@@ -2881,17 +2894,49 @@ function renderAttDay() {
   h += '<p class="lead">無断：' + (bad.length ? bad.map((o) => esc(o.m.name + '（' + o.x.note + '）')).join('、') : 'なし') + '</p></div>';
   $('#aBody').innerHTML = h;
 }
-async function aRoll(names, value) {
+// 点呼：押した瞬間に画面を変え、保存は裏でまとめて送る（0.8秒押さなければ送る。続けて押しても待たされない）
+let aRollQ = {};       // 枠ID → { 印 → Set(名前) }
+let aRollT = null;
+let aRollBusy = false;
+function aRoll(names, value) {
   const s = A.slots.find((x) => x.id === aDay);
-  try {
-    const r = await api('saveRoll', s.id, names, value);
-    r.saved.forEach((a) => {
-      const old = A.atts.find((x) => x.slot === a.slot && x.name === a.name);
-      if (old) Object.assign(old, { roll: a.roll, rollBy: a.rollBy }); else A.atts.push(a);
-    });
-  } catch (e) { toast('記録できませんでした：' + errMsg(e)); }
+  if (!s) return;
+  names.forEach((n) => {
+    let a = A.atts.find((x) => x.slot === s.id && x.name === n);
+    if (!a) { a = { slot: s.id, name: n, ans: '', reason: '', time: '', tannin: '', via: '', req: null, judge: '', judgeBy: '', roll: '', rollBy: '' }; A.atts.push(a); }
+    a.roll = value; a.rollBy = value ? A.me.name : '';
+    const q = (aRollQ[s.id] = aRollQ[s.id] || {});
+    Object.keys(q).forEach((v) => q[v].delete(n));  // 前に押した印は送らない（最後の印だけ）
+    (q[value] = q[value] || new Set()).add(n);
+  });
   renderAtt();
+  clearTimeout(aRollT);
+  aRollT = setTimeout(aRollFlush, 800);
 }
+async function aRollFlush() {
+  if (aRollBusy) { aRollT = setTimeout(aRollFlush, 500); return; }
+  const jobs = [];
+  Object.keys(aRollQ).forEach((id) => Object.keys(aRollQ[id]).forEach((v) => { const names = [...aRollQ[id][v]]; if (names.length) jobs.push([id, names, v]); }));
+  aRollQ = {};
+  if (!jobs.length) return;
+  aRollBusy = true;
+  aRollNote();
+  try {
+    for (const [id, names, v] of jobs) await api('saveRoll', id, names, v);
+  } catch (e) {
+    toast('点呼を記録できませんでした：' + errMsg(e) + '。最新にして、もう一度押してください');
+    A = null; loadAtt();
+  } finally {
+    aRollBusy = false;
+    aRollNote();
+  }
+}
+function aRollNote() {
+  const el = document.getElementById('aRollSave');
+  if (el) el.textContent = aRollBusy || Object.keys(aRollQ).length ? '保存中…' : '保存済み';
+}
+// 点呼の途中で閉じようとしたら止める（まだ送っていない印があるとき）
+window.addEventListener('beforeunload', (e) => { if (Object.keys(aRollQ).length || aRollBusy) { aRollFlush(); e.preventDefault(); e.returnValue = ''; } });
 
 /* 管理 */
 function renderAttAdmin() {
@@ -3225,8 +3270,9 @@ const demo = (() => {
     .map(([name, ki], i) => ({ name, ki, grade: GY - 1999 - Number(ki), dept: '', group: i % 2 ? 'B班' : 'A班' }));
   const teamUnits = { 新歓首脳: ['新歓首脳', '新歓代表', 'SNS', 'パンフ', 'PV', 'パワポ', '看板デザイン', 'ビラ', '企画・看板組み立て', '新入生係', 'ご飯・会計', '演武', 'デジタル'] };
   // 出欠の見本（名前・日付は架空）。正規練は火・木・土、朝練は月・水・金
+  const aCy = (k) => Number(k.slice(0, 4)) + (k.slice(5, 7) === '12' && k.slice(8, 10) >= '14' ? 1 : 0);
   const aStu = [['青山', 3], ['石田', 3], ['上野', 3], ['江口', 3], ['小野', 2], ['北村', 2], ['久保', 2], ['坂井', 2], ['島田', 1], ['田村', 1], ['中西', 1], ['野口', 1], ['福田', 1]]
-    .map(([name, grade]) => ({ name, grade, dept: '' }));
+    .map(([name, grade]) => ({ name, grade, ki: aCy(ks(T)) - 1999 - grade, dept: '' }));
   const aMe = asTeacher ? '森先生' : asStudent ? '島田' : '石田';
   const aDl = (date) => { const d = pd(date); const x = new Date(d.getFullYear(), d.getMonth() - 1, 26, 12); return ks(x); };
   const aPhase = (s) => (ks(T) <= s.deadline ? 'open' : s.date > ks(T) ? 'change' : s.date === ks(T) ? 'today' : 'closed');
@@ -3234,7 +3280,7 @@ const demo = (() => {
   let an = 1;
   const aMk = (n, kind, start, end, place, extra) => {
     const s = Object.assign({ id: 'K' + String(an++).padStart(4, '0'), date: dd(n), start, end, kind, name: '', place, ok: true, sports: [], memo: '', updated: Date.now() }, extra || {});
-    s.deadline = aDl(s.date); s.phase = aPhase(s);
+    s.deadline = aDl(s.date); s.phase = aPhase(s); s.cy = aCy(s.date);
     aSlots.push(s);
     return s;
   };
@@ -3266,7 +3312,7 @@ const demo = (() => {
       const core = !asTeacher && !asStudent;
       const leaderOf = Object.keys(aLead).filter((x) => aLead[x] === aMe);
       return {
-        me: { name: aMe, teacher: asTeacher, grade: (aStu.find((m) => m.name === aMe) || {}).grade || 0, dept: asStudent ? '' : '主将局', core, gaimu: core, roll: core || leaderOf.length > 0, rollAll: core, leaderOf },
+        me: { name: aMe, teacher: asTeacher, grade: (aStu.find((m) => m.name === aMe) || {}).grade || 0, ki: (aStu.find((m) => m.name === aMe) || {}).ki || 0, dept: asStudent ? '' : '主将局', core, gaimu: core, roll: core || leaderOf.length > 0, rollAll: core, leaderOf },
         now: Date.now(), today: ks(T), nowMin: 720, rules: { deadlineDay: 26, slotDueDay: 24, todayBefore: 60 },
         kinds: ['正規練', '朝練'], answers: { 正規練: ['出席', '遅刻', '早退', '欠席'], 朝練: ['参加できる', '参加できない'] }, tAnswers: ['来られる', '来られない', '未定'],
         sports: Object.keys(aSport), grades: ['', '学壱', '学弐', '学参', '学肆', '学伍', '学陸'],
@@ -3305,7 +3351,7 @@ const demo = (() => {
       if (!s) { s = { id: 'K' + String(an++).padStart(4, '0'), sports: [], ok: false }; aSlots.push(s); }
       Object.assign(s, { date: item.date, kind: item.kind, start: item.start.replace(/^0/, ''), end: (item.end || '').replace(/^0/, ''), place: item.place, name: item.name, memo: item.memo, updated: Date.now() });
       if (typeof item.ok === 'boolean') s.ok = item.ok;
-      s.deadline = aDl(s.date); s.phase = aPhase(s);
+      s.deadline = aDl(s.date); s.phase = aPhase(s); s.cy = aCy(s.date);
       return { slot: s };
     },
     confirmSlots(ids, ok) { ids.forEach((id) => { aFind(id).ok = ok; }); return { done: ids }; },
