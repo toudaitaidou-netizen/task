@@ -87,13 +87,21 @@ button { cursor: pointer; }
 }
 .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .brand b { font-family: var(--font-mark); font-size: 19px; letter-spacing: .04em; }
-.brand span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand > span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* ボードの切り替え（部活タスク／新歓首脳など）。チームに入っている人にだけ出る */
 .boards { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; flex: none; }
 .boards button { border: 0; background: var(--surface); padding: 6px 12px; font-family: var(--font-mark); font-size: 16px; font-weight: 700; color: var(--muted); letter-spacing: .03em; min-height: 36px; }
 .boards button + button { border-left: 1px solid var(--line); }
 .boards button[aria-pressed="true"] { background: var(--accent); color: #fff; }
-.brand.multi { flex-wrap: wrap; row-gap: 4px; }
+/* いちばん上の切り替え：部活タスク（▾で部活／新歓などを選ぶ）・目標・出欠 */
+.brand { position: relative; flex-wrap: wrap; row-gap: 4px; }
+.mainnav button { display: inline-flex; align-items: center; gap: 2px; }
+.mainnav .caret { font-size: 11px; margin-left: 4px; opacity: .8; }
+.bmenu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 200px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 4px; }
+.bmenu button { display: flex; align-items: center; width: 100%; border: 0; background: transparent; padding: 10px 12px; border-radius: 8px; font-family: var(--font-mark); font-size: 16px; font-weight: 700; color: var(--ink); text-align: left; }
+.bmenu button[aria-pressed="true"] { background: var(--sunk); }
+.bmenu button[aria-pressed="true"]::after { content: "✓"; margin-left: auto; color: var(--accent); }
+.bmenu .bn { display: inline-block; min-width: 18px; margin-left: 8px; padding: 0 5px; border-radius: 9px; background: var(--late); color: #fff; font-family: var(--font-ui); font-size: 11px; line-height: 18px; text-align: center; }
 .boards .bn { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--late); color: #fff; font-family: inherit; font-size: 11px; line-height: 18px; text-align: center; vertical-align: 2px; letter-spacing: 0; }
 .tabs { display: flex; gap: 2px; background: var(--sunk); padding: 3px; border-radius: 10px; margin-left: auto; }
 .tabs button {
@@ -525,8 +533,8 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .fbody input[type="time"] { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 16px; }
 .fbody label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink); }
 /* 指導者・「タスクなし」の部員：出欠と目標のタブだけ */
-body.lim #tab-mine, body.lim #tab-cal, body.lim #tab-load, body.lim #tab-meet, body.lim #tab-par,
-body.lim .filters > :not(#reload):not(.sp), body.lim .fab, body.lim #boards { display: none !important; }
+body.lim #tab-task, body.lim #taskTabs,
+body.lim .filters > :not(#reload):not(.sp), body.lim .fab, body.lim #boardMenu { display: none !important; }
 /* 振り返り会（月1の対面・小グループ）：1人1枚のカードに、年間目標・その月の行動と振り返り・次の月の行動 */
 .gmeetbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
 .gmeetbar select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 15px; }
@@ -584,15 +592,21 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 
 <header class="top">
   <div class="top-in">
-    <div class="brand" id="brand"><b id="brandName">部活タスク</b><div class="boards" id="boards" role="group" aria-label="どのタスクを見るか" hidden></div><span id="who">読み込み中…</span></div>
-    <nav class="tabs" role="tablist" aria-label="表示">
+    <div class="brand" id="brand">
+      <nav class="boards mainnav" id="mainNav" aria-label="切り替え">
+        <button type="button" id="tab-task" aria-pressed="true" aria-expanded="false"><span id="taskName">部活タスク</span><span class="caret" id="taskCaret" aria-hidden="true" hidden>▾</span><span class="bn" id="taskBn" hidden></span></button>
+        <button type="button" id="tab-goal" data-view="goal" aria-pressed="false">目標</button>
+        <button type="button" id="tab-att" data-view="att" aria-pressed="false">出欠<span class="bn" id="attBn" hidden></span></button>
+      </nav>
+      <div class="bmenu" id="boardMenu" role="group" aria-label="どのタスクを見るか" hidden></div>
+      <span id="who">読み込み中…</span>
+    </div>
+    <nav class="tabs" id="taskTabs" role="tablist" aria-label="表示">
       <button role="tab" id="tab-mine" data-view="mine" aria-selected="false">わたし</button>
       <button role="tab" id="tab-cal" data-view="cal" aria-selected="true">カレンダー</button>
       <button role="tab" id="tab-load" data-view="load" aria-selected="false">混み具合</button>
       <button role="tab" id="tab-meet" data-view="meet" aria-selected="false">会議</button>
       <button role="tab" id="tab-par" data-view="par" aria-selected="false">フォルダ</button>
-      <button role="tab" id="tab-goal" data-view="goal" aria-selected="false">目標</button>
-      <button role="tab" id="tab-att" data-view="att" aria-selected="false">出欠</button>
     </nav>
     <div class="filters">
       <label for="fScope" class="sr">表示する範囲</label>
@@ -876,7 +890,9 @@ const myTeams = () => (D && D.me.teams) || [];
 const isTeamD = (d) => myTeams().includes(d);
 const inBoard = (t) => (board === 'club' ? !isTeamD(t.dept) : t.dept === board);
 const boardMembers = () => (board === 'club' ? D.members : D.members.filter((m) => (m.teams || []).includes(board)));
-const boardName = () => (board === 'club' ? '部活タスク' : board);
+// チームのボードの見せ方：「新歓首脳」→「新歓タスク」
+const teamLabel = (x) => String(x).replace(/首脳$/, '') + 'タスク';
+const boardName = () => (board === 'club' ? '部活タスク' : teamLabel(board));
 const pool = () => (which === 'draft' ? D.draft : D.tasks).filter(inBoard);
 const allTasks = () => D.tasks.concat(D.draft);
 // 部局：部活タスクではB列の部局、チームのボードではチームの中の部局（新歓首脳なら「SNS」などの役職）
@@ -953,9 +969,9 @@ function useData(data) {
   $('#who').textContent = D.me.teacher ? D.me.name + '（指導者）' : D.me.noTasks ? D.me.name + ' さん' : D.me.name + ' さん（' + (D.me.dept || '部局なし') + '）';
   document.body.classList.toggle('teacher', !!D.me.teacher);
   document.body.classList.toggle('lim', !!(D.me.teacher || D.me.noTasks));
-  if (D.me.teacher || D.me.noTasks) { $('#brandName').textContent = '東大躰道部'; document.title = '東大躰道部'; }
   if (board !== 'club' && !myTeams().includes(board)) board = 'club';
   fillBoards();
+  if (!A && !aLoading) loadAtt();  // 出欠の「まだ答えていない」の数を、上の「出欠」に出すため
   fillScope();
   render();
 }
@@ -996,22 +1012,32 @@ function fillScope() {
   $('#fScope').innerHTML = opts.map((o) => '<option value="' + esc(o[0]) + '"' + (o[0] === scope ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
   $('#fRange').value = range;
 }
-// 上の切り替え：チームに入っている人にだけ出す。押すと、カレンダー・混み具合・会議・親タスクがそのボードだけになる
+// 上の「部活タスク」：チームに入っている人は押すと、部活タスク／新歓タスクなどを選べる
 function fillBoards() {
   const list = myTeams();
-  $('#boards').hidden = !list.length;
-  $('#brandName').hidden = !!list.length;
-  $('#brand').classList.toggle('multi', !!list.length);
-  if (!list.length) return;
+  $('#taskName').textContent = boardName();
+  $('#taskCaret').hidden = !list.length;
   // 見ていないほうのボードに、自分の「遅れ・3日以内」があれば件数を出す（切り替え忘れで見落とさないように）
   const mine = (b) => D.tasks.filter((t) => (b === 'club' ? !isTeamD(t.dept) : t.dept === b) && isMine(t) && isActive(t) && t.due && diff(today, pd(t.due)) <= 3).length;
-  $('#boards').innerHTML = [['club', '部活タスク']].concat(list.map((x) => [x, x]))
-    .map((b) => {
-      const n = b[0] === board ? 0 : mine(b[0]);
-      return '<button type="button" data-board="' + esc(b[0]) + '" aria-pressed="' + (b[0] === board) + '"' +
-        (n ? ' aria-label="' + esc(b[1]) + '（自分の遅れ・3日以内のタスク ' + n + '件）"' : '') + '>' + esc(b[1]) + (n ? '<span class="bn" aria-hidden="true">' + n + '</span>' : '') + '</button>';
-    }).join('');
-  document.title = boardName();
+  const all = [['club', '部活タスク']].concat(list.map((x) => [x, teamLabel(x)]));
+  const other = list.length ? all.filter((b) => b[0] !== board).reduce((n, b) => n + mine(b[0]), 0) : 0;
+  $('#taskBn').hidden = !other;
+  $('#taskBn').textContent = other || '';
+  $('#tab-task').setAttribute('aria-label', boardName() + (list.length ? '（押すと切り替え）' : '') + (other ? '（ほかのタスクに遅れ・3日以内 ' + other + '件）' : ''));
+  $('#boardMenu').innerHTML = all.map((b) => {
+    const n = b[0] === board ? 0 : mine(b[0]);
+    return '<button type="button" data-board="' + esc(b[0]) + '" aria-pressed="' + (b[0] === board) + '">' + esc(b[1]) + (n ? '<span class="bn" aria-label="遅れ・3日以内 ' + n + '件">' + n + '</span>' : '') + '</button>';
+  }).join('');
+  document.title = D.me.teacher || D.me.noTasks ? '東大躰道部' : boardName();
+}
+const TASK_VIEWS = ['mine', 'cal', 'load', 'meet', 'par'];
+function closeBoardMenu() { $('#boardMenu').hidden = true; $('#tab-task').setAttribute('aria-expanded', 'false'); }
+function goTasks() {
+  if (TASK_VIEWS.includes(view)) return;
+  $('#q').value = '';
+  view = TASK_VIEWS.includes(store.get('tview')) ? store.get('tview') : 'mine';
+  store.set('view', view);
+  render(); window.scrollTo(0, 0);
 }
 function setBoard(b) {
   if (b === board) return;
@@ -1023,8 +1049,7 @@ function setBoard(b) {
   fillBoards();
   fillScope();
   render();
-  const now = document.querySelector('#boards [aria-pressed="true"]');
-  if (now) now.focus();
+  $('#tab-task').focus();
 }
 const scopeDept = () => (scope !== 'me' && scope !== 'all' ? scope : null);
 const isActive = (t) => ACTIVE.includes(t.status);
@@ -1109,7 +1134,7 @@ const rowsHtml = (list, ord) => '<div class="rows">' + list.map((t, i) => rowHtm
 /* ---------- 描く ---------- */
 function render() {
   if (!D) return;
-  if (myTeams().length && !$('#boards').contains(document.activeElement)) fillBoards();  // 件数の印を今の中身に合わせる
+  if (myTeams().length && $('#boardMenu').hidden) fillBoards();  // 件数の印を今の中身に合わせる
   const VIEWS = ['mine', 'cal', 'load', 'meet', 'par', 'goal', 'att'];
   if (!VIEWS.includes(view)) view = 'mine';
   if ((D.me.teacher || D.me.noTasks) && view !== 'goal') view = 'att';  // 指導者・タスクなしの部員は出欠と目標だけ
@@ -1119,8 +1144,11 @@ function render() {
   $('#v-search').hidden = !searching;
   VIEWS.forEach((v) => {
     $('#v-' + v).hidden = searching || v !== view;
-    $('#tab-' + v).setAttribute('aria-selected', String(!searching && v === view));
+    $('#tab-' + v).setAttribute(v === 'goal' || v === 'att' ? 'aria-pressed' : 'aria-selected', String(!searching && v === view));
   });
+  $('#tab-task').setAttribute('aria-pressed', String(!goal));
+  $('#taskTabs').hidden = goal;  // 目標・出欠では、タスクのタブ（わたし〜フォルダ）は出さない
+  attBadge();
   // わたし：上の「表示する範囲」の代わりに、部局を選ぶ
   $('#fScope').hidden = view === 'mine' || goal;
   $('#mineUnit').hidden = view !== 'mine';
@@ -1930,7 +1958,7 @@ document.addEventListener('click', (e) => {
   const mm = e.target.closest('[data-mm]');
   if (mm) { meetMode = mm.dataset.mm; store.set('meetMode2', meetMode); renderMeet(); return; }
   const tab = e.target.closest('[data-view]');
-  if (tab) { $('#q').value = ''; view = tab.dataset.view; store.set('view', view); render(); window.scrollTo(0, 0); return; }
+  if (tab) { $('#q').value = ''; view = tab.dataset.view; store.set('view', view); if (TASK_VIEWS.includes(view)) store.set('tview', view); closeBoardMenu(); render(); window.scrollTo(0, 0); return; }
   const open = e.target.closest('[data-open-day]');
   if (open) { openDay(open.dataset.openDay); return; }
   const cell = e.target.closest('[data-cell]');
@@ -1965,7 +1993,24 @@ document.addEventListener('change', (e) => {
   });
 });
 
-$('#boards').addEventListener('click', (e) => { const b = e.target.closest('[data-board]'); if (b) setBoard(b.dataset.board); });
+$('#tab-task').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!myTeams().length) { goTasks(); return; }
+  const open = $('#boardMenu').hidden;
+  $('#boardMenu').hidden = !open;
+  $('#tab-task').setAttribute('aria-expanded', String(open));
+  if (open) { const b = document.querySelector('#boardMenu [aria-pressed="true"]'); if (b) b.focus(); }
+});
+$('#boardMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-board]');
+  if (!b) return;
+  closeBoardMenu();
+  setBoard(b.dataset.board);
+  goTasks();
+});
+document.addEventListener('click', (e) => { if (!$('#boardMenu').hidden && !e.target.closest('#boardMenu') && !e.target.closest('#tab-task')) closeBoardMenu(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#boardMenu').hidden) { closeBoardMenu(); $('#tab-task').focus(); } });
 $('#fScope').onchange = (e) => { scope = e.target.value; store.set('scope', scope); loadSel = null; render(); };
 $('#fRange').onchange = (e) => { range = e.target.value; store.set('range', range); render(); };
 $('#mineUnit').onchange = (e) => { store.set('mineUnit:' + board, e.target.value); renderMine(); };
@@ -2553,6 +2598,7 @@ async function loadAtt() {
       aMonth = d >= A.rules.slotDueDay - 10 ? ymAdd(ymOf(t), 1) : ymOf(t);  // 月の後半は来月を開く
     }
     if (view === 'att') renderAtt();
+    attBadge();
   }, (e) => { $('#aBody').innerHTML = '<div class="err">' + esc(errMsg(e)) + '</div>'; }).finally(() => { aLoading = null; });
   return aLoading;
 }
@@ -2563,10 +2609,10 @@ const inSportOf = (name) => A.sports.filter((x) => (A.sportMembers[x] || []).inc
 const gradeOfName = (name) => (name === A.me.name ? A.me.grade : ((A.students.find((m) => m.name === name) || {}).grade || 0));
 // 答える必要のある枠か（正規練：名前の学年「学弐練」など。全体練は全員。朝練：競技に入っている人）
 const aNeed = (s, name) => (s.kind === '正規練' ? !(s.grades || []).length || s.grades.includes(gradeOfName(name)) : inSportOf(name).length > 0);
-const aCanSeeAll = () => A.me.core || A.me.rollAll;
+const aCanSeeAll = () => !A.me.teacher;  // 部員はみんなの答えと理由を見られる
 const aModes = () => {
   const m = [['ans', '回答'], ['cal', 'カレンダー']];
-  if (A.me.roll || A.me.core) m.push(['day', '前日・点呼']);
+  if (!A.me.teacher) m.push(['day', A.me.roll || A.me.core ? '前日・点呼' : '前日の一覧']);
   if (A.me.gaimu || A.me.core || A.me.leaderOf.length) m.push(['admin', '管理']);
   return m;
 };
@@ -2589,6 +2635,7 @@ function renderAtt() {
   if (aMode === 'day') renderAttDay();
   if (aMode === 'admin') renderAttAdmin();
   renderAttBar();
+  attBadge();
 }
 
 /* 回答 */
@@ -2599,6 +2646,15 @@ function aVal(s) {
   if (!a) return {};
   const b = a.req || a;
   return { ans: b.ans, reason: b.reason, time: b.time, tannin: b.tannin };
+}
+// まとめて「出席」にできる枠：締め切り前で、自分が答える必要があり、まだ答えていないもの（正規練も朝練も）
+const aFillable = (list) => list.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !aMine(s.id) && !aDraft[s.id]);
+// 上の「出欠」の印：締め切り前で、まだ答えていない枠の数（来月の分も）
+function attBadge() {
+  const n = A && !A.me.teacher ? A.slots.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !(aMine(s.id) || {}).ans).length : 0;
+  $('#attBn').hidden = !n;
+  $('#attBn').textContent = n || '';
+  $('#tab-att').setAttribute('aria-label', '出欠' + (n ? '（まだ答えていない枠 ' + n + '件）' : ''));
 }
 function renderAttAns() {
   const list = A.slots.filter((s) => ymOf(s.date) === aMonth);
@@ -2611,8 +2667,8 @@ function renderAttAns() {
     $('#aBody').innerHTML = html + '<div class="empty">この月の枠はまだありません' + (A.me.gaimu ? '（「管理」から足せます）' : '') + '</div>';
     return;
   }
-  const fillable = list.filter((s) => s.kind === '正規練' && s.phase === 'open' && !aMine(s.id) && !aDraft[s.id]);
-  if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの正規練 ' + fillable.length + '件をすべて「出席」にする</button></p>';
+  const fillable = aFillable(list);
+  if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの ' + fillable.length + '件をまとめて「出席」にする' + (fillable.some((s) => s.kind === '朝練') ? '（朝練は「参加できる」）' : '') + '</button></p><p class="lead">休む日だけ、あとで直してから下の「送る」を押してください。</p>';
   const todo = A.me.teacher ? 0 : list.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !aMine(s.id) && !aDraft[s.id]).length;
   if (todo) html += '<p class="atodo">まだ答えていない枠：<b>' + todo + '件</b></p>';
   html += '<div class="acards">' + list.map((s) => (A.me.teacher ? aCardT(s) : aCard(s))).join('') + '</div>';
@@ -2794,9 +2850,10 @@ function renderAttDay() {
   if (!s) { $('#aBody').innerHTML = h + '<div class="empty">見られる枠がありません</div>'; return; }
   const text = aSummaryText(s);
   h += '<div class="lgroup"><h3>前日の一覧（Slackに貼る文） <button type="button" class="sortbtn" id="aCopy">コピー</button></h3><pre class="apre">' + esc(text) + '</pre></div>';
-  const canRoll = s.date <= ks(today) && (A.me.rollAll || (s.kind === '朝練' && A.me.roll));
+  const roller = A.me.rollAll || (s.kind === '朝練' && A.me.roll);
+  const canRoll = s.date <= ks(today) && roller;
   if (!canRoll) {
-    h += '<p class="lead">' + (s.date > ks(today) ? '点呼は当日になると出ます。' : '') + '</p>';
+    h += '<p class="lead">' + (roller && s.date > ks(today) ? '点呼は当日になると出ます。' : '') + '</p>';
     $('#aBody').innerHTML = h;
     return;
   }
@@ -2939,8 +2996,8 @@ $('#v-att').addEventListener('click', async (e) => {
   const tb = t.closest('[data-tan]');
   if (tb && card) { aSetDraft(card.dataset.slot, { tannin: tb.dataset.tan }); renderAtt(); return; }
   if (t.id === 'aFillAll') {
-    A.slots.filter((s) => ymOf(s.date) === aMonth && s.kind === '正規練' && s.phase === 'open' && !aMine(s.id) && !aDraft[s.id]).forEach((s) => aSetDraft(s.id, { ans: '出席' }));
-    renderAtt(); toast('下の「送る」を押すと決まります'); return;
+    aFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { ans: s.kind === '朝練' ? '参加できる' : '出席' }));
+    renderAtt(); toast('休む日だけ直して、下の「送る」を押すと決まります'); return;
   }
   const chip = t.closest('[data-aslot]');
   if (chip) {
@@ -3203,7 +3260,7 @@ const demo = (() => {
         now: Date.now(), today: ks(T), nowMin: 720, rules: { deadlineDay: 26, slotDueDay: 24, todayBefore: 60 },
         kinds: ['正規練', '朝練'], answers: { 正規練: ['出席', '遅刻', '早退', '欠席'], 朝練: ['参加できる', '参加できない'] }, tAnswers: ['来られる', '来られない', '未定'],
         sports: Object.keys(aSport), grades: ['', '学壱', '学弐', '学参', '学肆', '学伍', '学陸'],
-        slots: aSlots, atts: asTeacher ? [] : core ? aAtts : aAtts.filter((a) => a.name === aMe), students: core ? aStu : [],
+        slots: aSlots, atts: asTeacher ? [] : aAtts, students: asTeacher ? [] : aStu,
         sportMembers: aSport, leaders: aLead, teacherAtts: asTeacher ? aTeach : core ? aTeach : [],
       };
     },
