@@ -33,7 +33,7 @@
   --ok: #2b7a4b;
   --heat1: #dfe6f4; --heat2: #b7c6e8; --heat3: #7f97d2; --heat4: #2a4486; --heat-ink4: #ffffff;
   --c0: #2a4486; --c1: #7a4fa3; --c2: #2b7a4b; --c3: #c0661d; --c4: #1f7d8c;
-  --c5: #b4281d; --c6: #6b6f2a; --c7: #c2477a; --c8: #3f7fbf; --c9: #7a5a3a;
+  --c5: #b4281d; --c6: #6b6f2a; --c7: #c2477a; --c8: #3f7fbf; --c9: #7a5a3a; --c10: #2f8f83;
   --shadow: 0 8px 28px rgba(20, 30, 60, .16);
   --font-ui: "Zen Kaku Gothic New", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
   --font-mark: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", serif;
@@ -46,7 +46,7 @@
     --late: #ff8e82; --late-soft: #3b2120; --ext: #e9b95c; --ext-soft: #352a12; --ok: #74c995;
     --heat1: #2c3856; --heat2: #3d5288; --heat3: #5c78c4; --heat4: #93abf0; --heat-ink4: #0d1322;
     --c0: #93abf0; --c1: #c3a0e6; --c2: #74c995; --c3: #f0a35e; --c4: #6cc9d6;
-    --c5: #ff8e82; --c6: #c9cc72; --c7: #f08cb5; --c8: #8cbcf0; --c9: #d2ad86;
+    --c5: #ff8e82; --c6: #c9cc72; --c7: #f08cb5; --c8: #8cbcf0; --c9: #d2ad86; --c10: #7fd3c8;
     --shadow: 0 8px 28px rgba(0, 0, 0, .5);
     color-scheme: dark;
   }
@@ -57,7 +57,7 @@
   --late: #ff8e82; --late-soft: #3b2120; --ext: #e9b95c; --ext-soft: #352a12; --ok: #74c995;
   --heat1: #2c3856; --heat2: #3d5288; --heat3: #5c78c4; --heat4: #93abf0; --heat-ink4: #0d1322;
   --c0: #93abf0; --c1: #c3a0e6; --c2: #74c995; --c3: #f0a35e; --c4: #6cc9d6;
-  --c5: #ff8e82; --c6: #c9cc72; --c7: #f08cb5; --c8: #8cbcf0; --c9: #d2ad86;
+  --c5: #ff8e82; --c6: #c9cc72; --c7: #f08cb5; --c8: #8cbcf0; --c9: #d2ad86; --c10: #7fd3c8;
   --shadow: 0 8px 28px rgba(0, 0, 0, .5);
   color-scheme: dark;
 }
@@ -1012,7 +1012,7 @@ async function load(quiet) {
 
 /* ---------- 絞り込み ---------- */
 const dotHtml = (d) => (d === PERSONAL ? '<i class="dot mine" aria-hidden="true"></i>' : '<i class="dot" style="--c:var(--c' + deptIndex(d) + ')"></i>');
-function deptIndex(d) { const i = ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務'].indexOf(d); return i < 0 ? 9 : i; }
+function deptIndex(d) { const i = ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', 'デジタル局'].indexOf(d); return i < 0 ? 10 : i; }
 function fillScope() {
   // チームのボードでは部局の選択はない（自分の担当／全部だけ）
   const opts = [['me', '自分の担当'], ['all', '全部']].concat(unitsFor(board).map((d) => [d, deptLabel(d) + 'のタスク']));
@@ -3376,7 +3376,7 @@ const demo = (() => {
     },
   };
   return Object.assign(attApi, {
-    appData() { if (me.teacher || me.noTasks) return { me, today: ks(T), depts: [], statuses: [], members: [], tasks: [], draft: [], events: [], switchDate: '', teamUnits: {} }; return { me, today: ks(T), depts: ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', '個人', '新歓首脳'], statuses: ['要確認', '未着手', '進行中', '済', '不要'], members, tasks, draft, events, switchDate: dd(48), teamUnits }; },
+    appData() { if (me.teacher || me.noTasks) return { me, today: ks(T), depts: [], statuses: [], members: [], tasks: [], draft: [], events: [], switchDate: '', teamUnits: {} }; return { me, today: ks(T), depts: ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', 'デジタル局', '個人', '新歓首脳'], statuses: ['要確認', '未着手', '進行中', '済', '不要'], members, tasks, draft, events, switchDate: dd(48), teamUnits }; },
     saveTask(id, change) {
       const t = tasks.concat(draft).find((x) => x.id === id);
       let note = '';
