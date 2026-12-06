@@ -589,6 +589,8 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
   .toast { animation: up .18s ease-out; }
   @keyframes up { from { transform: translate(-50%, 8px); opacity: 0; } }
 }
+/* スマホ：16pxより小さい入力欄は押すと画面が拡大されるので16pxに。月のボタンは押しやすい高さに */
+@media (max-width: 600px) { .filters select, .filters .qbox input, .gbar select { font-size: 16px; } .gmonths button { min-height: 38px; } }
 </style>
 </head>
 <body>
@@ -1004,19 +1006,23 @@ function useData(data) {
   render();
   needOld();
 }
-let gPre = null;   // 開いた直後に頼んだ目標（今年の分）
+let gPre = null, gPreAt = 0;   // 開いた直後に頼んだ目標（今年の分）と頼んだ時刻
+const jpToday = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);  // 日本の今日
 let attPre = null;  // 開いた直後に頼んだ出欠（タスクと同時に取りに行く）
 async function load(quiet) {
   let early = false;
   if (!D && REMOTE && !attPre && !A) { attPre = api('attData'); attPre.catch(() => {}); }
-  if (!D && REMOTE && !gPre && !G) { gPre = api('goalData'); gPre.catch(() => {}); }
+  // 目標は、使ったことのある人（前回の中身がある人）か、目標のタブで開いた人だけ先に頼む（みんな同時に開いたときの混み具合を抑える）
+  if (!D && REMOTE && !gPre && !G && (view === 'goal' || store.get('gcache', null))) { gPre = api('goalData'); gPreAt = Date.now(); gPre.catch(() => {}); }
   if (!D && REMOTE) {
     const c = cached();
     if (c) {
-      c.today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);  // 日本の今日
-      useData(c);
-      $('#who').textContent += ' ・ 最新にしています…';
-      early = true;
+      c.today = jpToday();
+      try {
+        useData(c);
+        $('#who').textContent += ' ・ 最新にしています…';
+        early = true;
+      } catch (e) { store.set('cache', null); D = null; }  // 前回の中身で描けなければ捨てて、ふつうに読む
     }
   }
   try {
@@ -1024,9 +1030,11 @@ async function load(quiet) {
     useData(data);
     lastLoad = Date.now();
     if (REMOTE) store.set('cache', { u: auth.u, k: auth.k, D: data });
+    return true;
   } catch (e) {
-    if (early) { $('#who').textContent = D.me.name + ' さん（前回の内容）'; toast('最新にできませんでした：' + errMsg(e)); return; }
-    if (quiet) return;
+    if (early) { $('#who').textContent = D.me.name + ' さん（前回の内容）'; toast('最新にできませんでした：' + errMsg(e)); return false; }
+    if (quiet) return false;
+    if (D && $('#aBar')) { toast('最新にできませんでした：' + errMsg(e)); return false; }  // 画面が出ているなら消さない
     $('#who').textContent = '';
     document.querySelector('main').innerHTML = '<div class="err"><b>開けませんでした。</b><br>' + esc(errMsg(e)) + '<br><button type="button" class="btn primary" style="margin-top:10px" onclick="location.reload()">読み込み直す</button></div>';
     $('#fab').hidden = true;
@@ -2074,7 +2082,7 @@ $('#mineUnit').onchange = (e) => { store.set('mineUnit:' + board, e.target.value
 let qWasOn = false;
 $('#q').addEventListener('input', () => { const on = !!qWords().length; render(); if (on !== qWasOn) window.scrollTo(0, 0); qWasOn = on; });
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; qWasOn = false; render(); } });
-$('#reload').onclick = () => { if (!$('#aBar')) { location.reload(); return; } load().then(() => (G ? loadGoals() : null)).then(() => (A ? loadAtt() : null)).then(() => toast('最新にしました')); };
+$('#reload').onclick = () => { if (!$('#aBar')) { location.reload(); return; } load().then((ok) => { if (!ok) return; return Promise.resolve(G ? loadGoals() : null).then(() => (A ? loadAtt() : null)).then(() => toast('最新にしました')); }); };
 const step = (n) => {
   if (mode === 'month') month = new Date(month.getFullYear(), month.getMonth() + n, 1, 12);
   else wk = add(wk, 28 * n);
@@ -2167,7 +2175,7 @@ document.addEventListener('drop', (e) => {
 });
 
 // ほかの人の変更を取り込む：画面に戻ってきたとき・2分ごと（入力中は待つ）
-const busy = () => $('#dlg').open || $('#dayDlg').open || $('#delDlg').open || $('#gDlg').open || $('#gvDlg').open;
+const busy = () => (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.grd) || $('#dlg').open || $('#dayDlg').open || $('#delDlg').open || $('#gDlg').open || $('#gvDlg').open;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - lastLoad > 60000 && !busy()) load(true);
 });
@@ -2182,6 +2190,8 @@ let gWho = null;       // 見ている人（null＝みんなの一覧）
 let gWhoSet = false;
 let gMode = store.get('gMode', 'tree');
 if (!['tree', 'month'].includes(gMode)) gMode = 'tree';
+const gRevDraft = {};  // 書きかけの振り返り（画面を作り直しても消えないように）
+document.addEventListener('click', (e) => { if (e.target.id === 'gRetry') { gErr = null; loadGoals(); } });
 let gMonth = 0;        // 月ごとで見ている月（1〜12）
 let gEditing = null;   // 直している目標（足すときは null）
 let gNew = null;       // 足すときの {level, parent, field}
@@ -2245,21 +2255,29 @@ function gChain(g) {
   return out.join(' › ');
 }
 
+let gErr = null;  // 読み込みに失敗した（自動で何度も呼び直さない。「読み込み直す」で消える）
 async function loadGoals(year) {
-  if (gLoading) return gLoading;
+  if (gLoading) return year ? gLoading.then(() => loadGoals(year)) : gLoading;  // 読み込み中に年を切り替えたら、終わってから取り直す
+  gErr = null;
   // 前回の中身があれば、すぐ出す（今年の分だけ）
   if (!G && !year && REMOTE) {
     const c = store.get('gcache', null);
-    if (c && c.u === auth.u && c.k === auth.k && c.G && Date.now() - c.at < 7 * 864e5) { gUse(c.G); if (view === 'goal') renderGoal(); }
+    if (c && c.u === auth.u && c.k === auth.k && c.G && Date.now() - c.at < 7 * 864e5) {
+      try { gUse(c.G); if (view === 'goal') renderGoal(); } catch (e) { store.set('gcache', null); G = null; }
+    }
   }
-  const pre = !year ? gPre : null; gPre = null;
+  // 先に頼んだ分は、頼んでから1分以内のときだけ使う（古い中身を最新として出さない）
+  const pre = !year && gPre && Date.now() - gPreAt < 60000 ? gPre : null; gPre = null;
   gLoading = (pre || api('goalData', year || (G ? G.year : undefined))).then((data) => {
     gUse(data);
     if (REMOTE && data.year === data.nowYear) store.set('gcache', { u: auth.u, k: auth.k, at: Date.now(), G: data });
-  }).catch((e) => { if (!G) $('#gBody').innerHTML = '<div class="err"><b>目標を開けませんでした。</b><br>' + esc(errMsg(e)) + '</div>'; else toast('最新にできませんでした：' + errMsg(e)); })
+  }).catch((e) => {
+    if (!G) { gErr = e; $('#gBody').innerHTML = '<div class="err"><b>目標を開けませんでした。</b><br>' + esc(errMsg(e)) + '<br><button type="button" class="btn primary" style="margin-top:10px" id="gRetry">読み込み直す</button></div>'; }
+    else toast('最新にできませんでした：' + errMsg(e));
+  })
     .finally(() => { gLoading = null; });
   await gLoading;
-  if (view === 'goal') renderGoal();
+  if (view === 'goal' && !gErr) renderGoal();
 }
 function gUse(data) {
     G = data;
@@ -2269,7 +2287,7 @@ function gUse(data) {
 }
 
 function renderGoal() {
-  if (!G) { if (!gLoading) loadGoals(); return; }
+  if (!G) { if (!gLoading && !gErr) loadGoals(); return; }
   // だれの目標か（期ごとにまとめる）
   const byKi = {};
   G.people.forEach((p) => { const k = p.ki ? p.ki.replace(/期$/, '') + '期' + (p.grade ? '（' + gGradeName(p) + '）' : '') : '期なし'; (byKi[k] = byKi[k] || []).push(p); });
@@ -2319,7 +2337,8 @@ function gCardHtml(g) {
     '<span class="gb">' + esc(g.body) + '</span>' + rev + '</button>' +
     '<button type="button" class="gcm' + (cs ? ' has' : '') + '" data-gview="' + esc(g.id) + '" aria-label="コメント ' + cs + '件">💬' + (cs ? ' ' + cs : '') + '</button></div>';
 }
-const gAddBtn = (label, spec) => '<button type="button" class="gadd" data-gadd="' + esc(JSON.stringify(spec)) + '">＋ ' + esc(label) + '</button>';
+// 足せるのは「いま書く年」だけ（サーバーも今の年に入れる）。ほかの年を見ているときは出さない
+const gAddBtn = (label, spec) => G.year !== G.nowYear ? '' : '<button type="button" class="gadd" data-gadd="' + esc(JSON.stringify(spec)) + '">＋ ' + esc(label) + '</button>';
 // 下の段を入れ子で出す（年間の下は、時期と、時期を飛ばした月）
 function gNodeHtml(g, mine) {
   const ks = gKids(g.id);
@@ -2366,7 +2385,7 @@ function gMonthHtml(name) {
     const cs = gComs(g.id).length;
     return '<div class="gmrow" data-gnode="' + esc(g.id) + '"><p class="gchain">' + esc(gChain(g)) + '</p><b class="gb">' + esc(g.body) + '</b>' +
       (mine
-        ? '<label class="sr" for="gr-' + esc(g.id) + '">振り返り</label><textarea id="gr-' + esc(g.id) + '" rows="2" maxlength="400" placeholder="振り返り（できたこと・できなかったこと・来月に生かすこと）">' + esc(g.review || '') + '</textarea>' +
+        ? '<label class="sr" for="gr-' + esc(g.id) + '">振り返り</label><textarea id="gr-' + esc(g.id) + '" data-grd="' + esc(g.id) + '" rows="2" maxlength="400" placeholder="振り返り（できたこと・できなかったこと・来月に生かすこと）">' + esc(g.id in gRevDraft ? gRevDraft[g.id] : g.review || '') + '</textarea>' +
           '<div class="gmact"><button type="button" class="btn primary" data-grev="' + esc(g.id) + '">振り返りを保存</button>' + (gReviewLate(g) ? '<span class="grv miss">振り返りまだ</span>' : '') +
           '<span class="sp" style="flex:1"></span><button type="button" class="btn" data-gview="' + esc(g.id) + '">💬 ' + cs + '</button></div>'
         : '<p class="grv' + (gReviewLate(g) ? ' miss' : '') + '">' + (String(g.review || '').trim() ? '振り返り：' + esc(g.review) : gReviewLate(g) ? '振り返りまだ' : '振り返りはまだ（月が終わってから）') + '</p>' +
@@ -2594,6 +2613,7 @@ async function gSend() {
     $('#gvSend').disabled = false;
   }
 }
+document.addEventListener('input', (e) => { const id = e.target.dataset && e.target.dataset.grd; if (id) gRevDraft[id] = e.target.value; });
 async function gSaveReview(id, btn) {
   const g = gById(id);
   const ta = document.getElementById('gr-' + id);
@@ -2601,7 +2621,8 @@ async function gSaveReview(id, btn) {
   btn.disabled = true;
   try {
     const r = await api('saveGoal', { id, review: ta.value.trim() }, g.updated);
-    if (r.conflict) { gPut(r.goal); renderGoal(); toast('ほかの端末で先に直されていました。今の内容にしたので、もう一度書いてください'); return; }
+    if (r.conflict) { gPut(r.goal); renderGoal(); toast('ほかの端末で先に直されていました。書いた文は残してあるので、確かめてもう一度保存してください'); return; }
+    delete gRevDraft[id];
     gPut(r.goal);
     renderGoal();
     toast('振り返りを保存しました');
@@ -2656,8 +2677,10 @@ const aShort = { 正規練: '正', 朝練: '朝' };
 const gradeName = (g) => (A && A.grades[g]) || '';
 
 // 最初に開く月（月の後半は来月を開く）。前回の中身ですぐ出すときもここで決める
+let aMonthAuto = false;  // 月を自動で決めた（本人がまだ動かしていない）なら、最新が届いたとき決め直す
 function aInitMonth() {
   if (aMonth || !A) return;
+  aMonthAuto = true;
   const t = A.today, d = Number(t.slice(8, 10));
   aMonth = d >= A.rules.slotDueDay - 10 ? ymAdd(ymOf(t), 1) : ymOf(t);
 }
@@ -2666,7 +2689,9 @@ async function loadAtt() {
   if (aLoading) return aLoading;
   if (!A && REMOTE) {  // 前回の中身があれば、すぐ出す
     const c = store.get('acache', null);
-    if (c && c.u === auth.u && c.k === auth.k && c.A && Date.now() - c.at < 7 * 864e5) { A = c.A; if (view === 'att') renderAtt(); attBadge(); }
+    if (c && c.u === auth.u && c.k === auth.k && c.A && Date.now() - c.at < 7 * 864e5) {
+      try { A = c.A; A.today = jpToday(); if (view === 'att') renderAtt(); attBadge(); } catch (e) { store.set('acache', null); A = null; aMonth = null; }
+    }
   }
   // 画面を開いたときに先に頼んでおいた分があれば、それを使う（タスクの読み込みを待たずに並べて取る）
   const pre = attPre; attPre = null;
@@ -2679,10 +2704,11 @@ async function loadAtt() {
       if (!a) { a = { slot: id, name: nm, ans: '', reason: '', time: '', tannin: '', via: '', req: null, judge: '', judgeBy: '', roll: '', rollBy: '' }; A.atts.push(a); }
       a.roll = v; a.rollBy = v ? A.me.name : '';
     })));
+    if (aMonthAuto) aMonth = null;
     aInitMonth();
     if (view === 'att') renderAtt();
     attBadge();
-  }, (e) => { $('#aBody').innerHTML = '<div class="err">' + esc(errMsg(e)) + '</div>'; }).finally(() => { aLoading = null; });
+  }, (e) => { if (A) toast('出欠を最新にできませんでした：' + errMsg(e)); else $('#aBody').innerHTML = '<div class="err">' + esc(errMsg(e)) + '<br><button type="button" class="btn primary" style="margin-top:10px" onclick="location.reload()">読み込み直す</button></div>'; }).finally(() => { aLoading = null; });
   return aLoading;
 }
 
@@ -2698,6 +2724,8 @@ const aNeed = (s, name) => { const g = gradeAt(name, s); if (g < 1 || g > 4) ret
 const aCand = (s, name) => (s.tg || []).includes(gradeAt(name, s));
 // まだ答えていない枠か：出る人は答え、担任の候補は「担任できる／できない」も
 const aTodo = (s, name, a) => s.phase === 'open' && ((aNeed(s, name) && !(a && a.ans)) || (aCand(s, name) && !(a && (a.req || a).tannin)));
+// 未回答（締め切り後でも、まだ連絡できる枠なら数える。管理の一覧・カードの印用）
+const aMiss = (s, name, a) => s.phase !== 'closed' && ((aNeed(s, name) && !(a && a.ans)) || (aCand(s, name) && !(a && (a.req || a).tannin)));
 const aCanSeeAll = () => !A.me.teacher;  // 部員はみんなの答えと理由を見られる
 const aModes = () => {
   const m = [['ans', '回答'], ['cal', 'カレンダー']];
@@ -2740,7 +2768,7 @@ function aVal(s) {
 // まとめて「担任できる」にできる枠：締め切り前で、自分が担任の候補で、担任の欄がまだのもの
 const aTanFillable = (list) => list.filter((s) => s.phase === 'open' && aCand(s, A.me.name) && !(aMine(s.id) || {}).tannin && !(aDraft[s.id] || {}).tannin);
 // まとめて「出席」にできる枠：締め切り前で、自分が答える必要があり、まだ答えていないもの（正規練も朝練も）
-const aFillable = (list) => list.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !aMine(s.id) && !aDraft[s.id]);
+const aFillable = (list) => list.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !aMine(s.id) && !(aDraft[s.id] || {}).ans);
 // 上の「出欠」の印：締め切り前で、まだ答えていない枠の数（来月の分も）
 function attBadge() {
   const n = A && !A.me.teacher ? A.slots.filter((s) => aTodo(s, A.me.name, aMine(s.id))).length : 0;
@@ -2783,7 +2811,7 @@ function aCard(s) {
   const need = aNeed(s, A.me.name);
   const cand = aCand(s, A.me.name);
   const tanOnly = cand && !need;  // 学弐練の学参・学肆：出席は答えず、担任ができるかだけ
-  let h = '<div class="acard' + (dirty ? ' dirty' : '') + (!dirty && aTodo(s, A.me.name, a) ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
+  let h = '<div class="acard' + (dirty ? ' dirty' : '') + (!dirty && aMiss(s, A.me.name, a) ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
   h += '<div class="ahd">' + aHead(s) + '</div>';
   h += '<div class="aph' + (s.phase === 'change' ? ' ch' : s.phase === 'today' ? ' td' : '') + '">' + esc(aPhaseText(s)) + (tanOnly ? '（あなたは担任の候補です。担任ができるかだけ答えてください）' : !need ? (s.kind === '朝練' ? '（競技に入っていないので答えなくても大丈夫です）' : '（あなたの学年は対象外です。出るときだけ答えてください）') : '') + '</div>';
   if ((s.tl || []).length) h += '<div class="anow' + (s.tl.includes(A.me.name) ? ' atanme' : '') + '">担任：<b>' + esc(s.tl.join('、')) + '</b>' + (s.tl.includes(A.me.name) ? '（あなたも担任です）' : '') + '</div>';
@@ -2860,7 +2888,7 @@ function renderAttCal() {
     if (A.me.teacher) { const t = aTMine(s.id); return t ? (t.ans === '来られる' ? '○' : t.ans === '未定' ? '△' : '×') : ''; }
     const a = aMine(s.id);
     const tan = (s.tl || []).includes(A.me.name) ? '担' : '';
-    if (!a || !a.ans) return (aTodo(s, A.me.name, a) && s.phase !== 'closed' ? '？' : '') + tan;
+    if (!a || !a.ans) return (aMiss(s, A.me.name, a) ? '？' : '') + tan;
     return ({ 出席: '○', 参加できる: '○', 遅刻: '遅', 早退: '早', 欠席: '×', 参加できない: '×' }[a.ans] || '') + tan;
   };
   if (window.matchMedia('(max-width: 640px)').matches) {  // スマホ：日付ごとの一覧
@@ -3038,7 +3066,7 @@ function renderAttAdmin() {
     }).join('') + '</div>' : '<div class="empty">ありません</div>') + '</div>';
     // 未回答
     const open = list.filter((s) => s.phase !== 'closed');
-    const miss = A.students.map((m) => ({ m, n: open.filter((s) => aTodo(s, m.name, A.atts.find((a) => a.slot === s.id && a.name === m.name))).length })).filter((o) => o.n);
+    const miss = A.students.map((m) => ({ m, n: open.filter((s) => aMiss(s, m.name, A.atts.find((a) => a.slot === s.id && a.name === m.name))).length })).filter((o) => o.n);
     const missText = ymLabel(aMonth) + 'の出欠が未回答の人（' + miss.length + '人）\n' + miss.map((o) => '・' + o.m.name + '（' + o.n + '件）').join('\n');
     h += '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の未回答（' + miss.length + '人）' + (miss.length ? ' <button type="button" class="sortbtn" data-copy="' + esc(missText) + '">コピー</button>' : '') + '</h3>' +
       (miss.length ? '<p class="achips">' + miss.map((o) => '<span>' + esc(gradeName(o.m.grade) + ' ' + o.m.name) + ' <small>' + o.n + '件</small></span>').join('') + '</p>' : '<div class="empty">みんな答えています</div>') + '</div>';
@@ -3126,7 +3154,7 @@ async function aSaveSlot(ev) {
     A.slots = A.slots.filter((x) => x.id !== r.slot.id).concat([r.slot]).sort((a, b) => (a.date + a.start.padStart(5, '0')).localeCompare(b.date + b.start.padStart(5, '0')));
     $('#asDlg').close();
     toast(aEditing ? '直しました' : '足しました');
-    if (!aEditing) aMonth = ymOf(r.slot.date);
+    if (!aEditing) { aMonth = ymOf(r.slot.date); aMonthAuto = false; }
     renderAtt();
   } catch (e) { $('#asMsg').textContent = errMsg(e); } finally { $('#asSave').disabled = false; }
 }
@@ -3160,7 +3188,7 @@ $('#v-att').addEventListener('click', async (e) => {
   if (chip) {
     const s = A.slots.find((x) => x.id === chip.dataset.aslot);
     if (A.me.gaimu) { aOpenSlot(s); return; }
-    aMonth = ymOf(s.date); aMode = 'ans'; renderAtt();
+    aMonth = ymOf(s.date); aMonthAuto = false; aMode = 'ans'; renderAtt();
     const c = document.querySelector('.acard[data-slot="' + s.id + '"]');
     if (c) { c.scrollIntoView({ block: 'center' }); c.classList.add('flash'); }
     return;
@@ -3262,8 +3290,8 @@ $('#v-att').addEventListener('change', async (e) => {
     renderAtt();
   }
 });
-$('#aPrev').onclick = () => { aMonth = ymAdd(aMonth, -1); renderAtt(); };
-$('#aNext').onclick = () => { aMonth = ymAdd(aMonth, 1); renderAtt(); };
+$('#aPrev').onclick = () => { aMonth = ymAdd(aMonth, -1); aMonthAuto = false; renderAtt(); };
+$('#aNext').onclick = () => { aMonth = ymAdd(aMonth, 1); aMonthAuto = false; renderAtt(); };
 $('#aSend').onclick = aSend;
 $('#asForm').onsubmit = aSaveSlot;
 $('#asClose').onclick = $('#asCancel').onclick = () => $('#asDlg').close();
@@ -3580,7 +3608,7 @@ function openGoalLink(id) {
   gFocus = id;
   const wait = setInterval(() => {
     if (!D) return;
-    if (!G) { if (!gLoading) loadGoals(); return; }
+    if (!G || gLoading) { if (!G && !gLoading && !gErr) loadGoals(); if (gErr) clearInterval(wait); return; }  // 最新の中身がそろうまで待つ
     clearInterval(wait);
     const g = gById(id);
     if (!g) { toast('その目標は見つかりませんでした（消されたかもしれません）'); return; }
