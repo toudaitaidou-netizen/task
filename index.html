@@ -1004,8 +1004,10 @@ function useData(data) {
   render();
   needOld();
 }
+let attPre = null;  // 開いた直後に頼んだ出欠（タスクと同時に取りに行く）
 async function load(quiet) {
   let early = false;
+  if (!D && REMOTE && !attPre && !A) { attPre = api('attData'); attPre.catch(() => {}); }
   if (!D && REMOTE) {
     const c = cached();
     if (c) {
@@ -2647,7 +2649,9 @@ async function loadAtt() {
     const c = store.get('acache', null);
     if (c && c.u === auth.u && c.k === auth.k && c.A && Date.now() - c.at < 7 * 864e5) { A = c.A; if (view === 'att') renderAtt(); attBadge(); }
   }
-  aLoading = api('attData').then((data) => {
+  // 画面を開いたときに先に頼んでおいた分があれば、それを使う（タスクの読み込みを待たずに並べて取る）
+  const pre = attPre; attPre = null;
+  aLoading = (pre || api('attData')).then((data) => {
     A = data;
     store.set('acache', { u: auth.u, k: auth.k, at: Date.now(), A: data });
     // まだ送っていない点呼の印は、新しい中身の上にもう一度のせる
