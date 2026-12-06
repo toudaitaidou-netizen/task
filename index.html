@@ -487,6 +487,10 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .atan { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .atan button { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; min-height: 36px; padding: 4px 12px; font-size: 14px; }
 .atan button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 700; }
+.atanme { color: var(--accent); }
+#dlg input:disabled, #dlg select:disabled, #dlg textarea:disabled, #fStatus label:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.atrow input.atn { width: 4em; min-height: 32px; padding: 2px 6px; }
+.atrow input.atl { width: 100%; margin-top: 6px; min-height: 36px; }
 .atodo { color: var(--ext); font-size: 14px; margin: 0 0 10px; }
 .abar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 14px;
   padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: var(--shadow); }
@@ -618,6 +622,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
         <option value="todo">やること（未完了）だけ</option>
         <option value="ahead">今日以降すべて（済も）</option>
         <option value="all">過去も含めて全部</option>
+        <option value="done">済んだものだけ（過去も全部）</option>
       </select>
       <div class="seg2 which" id="whichSeg" role="group" aria-label="どの年を見るか" hidden>
         <button type="button" id="wLive" aria-pressed="true">今年</button>
@@ -876,7 +881,7 @@ let scope = store.get('scope', null);  // 初めて開いたときは、自分�
 // 出すタスク：todo＝未完了だけ／ahead＝今日以降すべて（済も。遅れと期限なしの未完了も出す）／all＝過去も含めて全部
 // 前の「済・要確認も出す」のチェック（all：true/false）を引きつぐ
 let range = store.get('range', store.get('all', false) ? 'all' : 'todo');
-if (!['todo', 'ahead', 'all'].includes(range)) range = 'todo';
+if (!['todo', 'ahead', 'all', 'done'].includes(range)) range = 'todo';
 // 4週＝今週から4週間（先の詰まり具合が月の変わり目で切れない）／月＝ふつうのカレンダー／リスト＝4週間を日ごとに
 let mode = store.get('mode', window.matchMedia('(max-width: 640px)').matches ? 'list' : 'weeks');
 if (!['weeks', 'month', 'list'].includes(mode)) mode = 'weeks';
@@ -911,7 +916,7 @@ const groupOf = (t) => groupFor(t.dept, t.unit);
 const isGroup = (t) => !!t.owner && t.owner === groupOf(t);
 // 自分がその「みんな」に入っているか（部は自分の部局、チームは『メンバー』J列のチームでの部局）
 function meInGroup(t) {
-  if (!isTeamD(t.dept)) return D.me.dept === t.dept;
+  if (!isTeamD(t.dept)) return D.me.dept === t.dept || (D.me.mine || []).includes(t.dept);
   return !t.unit || t.unit === t.dept || (D.me.units || []).includes(t.unit);
 }
 // 自分のタスク：担当が自分か、自分が入っている「〇〇みんな」
@@ -968,8 +973,21 @@ function cached() {
   const c = store.get('cache', null);
   return c && c.u === auth.u && c.k === auth.k && c.D ? c.D : null;
 }
+// 古い済・不要（期限が90日より前）：ふだんは送られてこない。「過去も含めて全部」「済んだものだけ」のときだけ取りに行く
+let oldDone = null;
+function mergeOld() {
+  if (!D || !oldDone) return;
+  const have = new Set(D.tasks.map((t) => t.id));
+  oldDone.forEach((t) => { if (!have.has(t.id)) D.tasks.push(t); });
+}
+async function needOld() {
+  if (!D || D.me.teacher || D.me.noTasks || oldDone || !['all', 'done'].includes(range)) return;
+  oldDone = [];
+  try { oldDone = (await api('oldTasks')).tasks || []; mergeOld(); render(); } catch (e) { oldDone = null; toast('古い済のタスクを読めませんでした：' + errMsg(e)); }
+}
 function useData(data) {
   D = data;
+  mergeOld();
   D.draft = D.draft || [];
   D.events = D.events || [];
   if (!D.draft.length) which = 'live';
@@ -984,6 +1002,7 @@ function useData(data) {
   if (!A && !aLoading) loadAtt();  // 出欠の「まだ答えていない」の数を、上の「出欠」に出すため
   fillScope();
   render();
+  needOld();
 }
 async function load(quiet) {
   let early = false;
@@ -1067,6 +1086,7 @@ const isLate = (t) => isActive(t) && t.due && pd(t.due) < today;
 // 「出すタスク」の選択だけで見る（範囲＝自分・部局は見ない）
 function rangeOk(t) {
   if (range === 'todo' && !isActive(t)) return false;
+  if (range === 'done' && t.status !== '済') return false;
   if (range === 'ahead' && !isActive(t) && (t.status === '不要' || !t.due || pd(t.due) < today)) return false;
   return true;
 }
@@ -1115,7 +1135,7 @@ function chipHtml(t) {
   const tip = (p ? '親：' + p.task + '｜' : '') + t.task + '｜' + (t.dept === PERSONAL ? '個人（自分だけに見える）' : placeText(t) || t.dept) + '・' + (t.owner || '担当なし') + (t.to ? '・提出先 ' + t.to : '');
   const name = p ? '<span class="cw"><small class="pn">▸ ' + esc(p.task) + '</small><span>' + esc(t.task) + '</span></span>' : '<span>' + esc(t.task) + '</span>';
   return '<button type="button" class="chip ' + stateCls(t) + (kidsOf(t).length ? ' par' : '') + '" data-id="' + esc(t.id) + '"' +
-    (mode !== 'list' && isActive(t) ? ' draggable="true"' : '') + ' title="' + esc(tip) + '">' +
+    (mode !== 'list' && isActive(t) && canEdit(t) ? ' draggable="true"' : '') + ' title="' + esc(tip) + '">' +
     dotHtml(t.dept) + name + '</button>';
 }
 const kidsBadge = (ks) => (ks.length ? '<span class="badge kids">子 ' + ks.filter((k) => k.status === '済').length + '/' + ks.filter((k) => k.status !== '不要').length + ' 済</span>' : '');
@@ -1123,7 +1143,7 @@ const kidsBadge = (ks) => (ks.length ? '<span class="badge kids">子 ' + ks.filt
 // take：「自分がやる」ボタンを出す（わたしタブの担当なし）
 function rowHtml(t, ord, inPar, take) {
   const done = t.status === '済';
-  const canTick = t.status !== '不要';
+  const canTick = t.status !== '不要' && canEdit(t);
   const p = inPar ? null : parentOf(t);
   const ks = kidsOf(t);
   return '<div class="row ' + stateCls(t) + (ks.length ? ' par' : '') + (!t.owner && isActive(t) ? ' noown' : '') + '">' +
@@ -1220,7 +1240,7 @@ function renderMine() {
   ];
   $('#mineLead').textContent = where + 'のうち、自分の担当・' + (all ? '「〇〇みんな」' : gName) + '・担当が決まっていないタスクです。部局は上で選べます。上の「出すタスク」に合わせています。';
   $('#mineSum').innerHTML = secs.map((s) => '<a href="#' + s[0] + '"' + (s[2].some(isLate) ? ' class="late"' : '') + '>' + esc(s[1]) + '<b>' + s[2].length + '</b></a>').join('');
-  const canTake = (t) => isActive(t);
+  const canTake = (t) => isActive(t) && canClaim(t);
   $('#mineBody').innerHTML = secs.map((s) => {
     const late = s[2].filter(isLate).length;
     return '<div class="lgroup" id="' + s[0] + '"><h3>' + esc(s[1]) + '（' + s[2].length + '件' + (late ? '・<span class="late">遅れ ' + late + '</span>' : '') + '）' +
@@ -1595,7 +1615,7 @@ async function change(id, patch, msg, canUndo = true) {
 function ownerOptions(current, emptyLabel, unit) {
   const groups = {};
   if (board !== 'club' && emptyLabel === '局長におまかせ') emptyLabel = '（担当なし）';  // チームには局長がいない
-  const inUnit = (m) => !!unit && (board === 'club' ? m.dept === unit : (m.units || []).includes(unit));
+  const inUnit = (m) => !!unit && (board === 'club' ? m.dept === unit || (m.kyoku || []).includes(unit) : (m.units || []).includes(unit));
   const top = boardMembers().filter(inUnit);
   boardMembers().filter((m) => !inUnit(m)).forEach((m) => { (groups[m.dept || 'その他'] = groups[m.dept || 'その他'] || []).push(m); });
   let h = '<option value="">' + esc(emptyLabel) + '</option>';
@@ -1729,8 +1749,27 @@ function openEdit(id) {
   $('#fMsg').textContent = t.status === '要確認' ? '「要確認」は、今年も必要か決まっていないタスクです。必要なら「未着手」、いらなければ「不要」にしてください。' : '';
   $('#fSave').textContent = '保存';
   $('#fDel').hidden = !canDelete(t);
+  // 直す権限がないとき：メモだけ書ける（ほかは見るだけ）
+  const ed = canEdit(t);
+  ['#fTask', '#fDue', '#fYearly'].forEach((x) => { $(x).disabled = !ed; });
+  if (!ed) { ['#fOwner', '#fUnit', '#fCat', '#fDept'].forEach((x) => { $(x).disabled = true; }); $('#fStatus').querySelectorAll('input').forEach((x) => { x.disabled = true; }); }
+  $('#fSplit').hidden = $('#fSplit').hidden || !ed;
+  if (!ed) $('#fMsg').textContent = NO_EDIT;
   openDlg($('#dlg'));
 }
+
+// 直せるか（サーバーの canEdit_ と同じ決まり。学生と決めたこと 2026-12-06）
+// 期限・担当・状態などを直せる：担当本人（「〇〇みんな」の人も）・その局の局長と副局長・主将局。個人・チームのタスクは見える人みんな
+// それ以外の人は、見る・メモを書き足す・自分の局の担当なしを「自分がやる」だけ
+function canEdit(t) {
+  if (!t || !D || D.me.core || t.dept === PERSONAL || isTeamD(t.dept)) return true;
+  if (t.owner && (t.owner === D.me.name || (isGroup(t) && meInGroup(t)))) return true;
+  return (D.me.lead || []).includes(t.dept);
+}
+const canClaim = (t) => !t.owner && (canEdit(t) || (D.me.mine || []).includes(t.dept));
+// 足せる局：自分の局（『メンバー』の部局・所属の局）。主将局はどこでも
+const canAddDept = (d) => d === PERSONAL || isTeamD(d) || (D.me.core ? true : d !== '主将局' && ((D.me.mine || []).includes(d) || D.me.dept === d));
+const NO_EDIT = '期限・担当・状態を直せるのは、担当の人・その局の局長と副局長・主将局です。メモは書き足せます（保存すると残ります）。';
 
 // 消せるのは、足した本人と主務・主将だけ（サーバーでも同じ確認をする）
 function canDelete(t) {
@@ -1795,6 +1834,7 @@ function openAdd(due, parent, preset) {
   let opts = D.depts.filter((d) => d !== PERSONAL || !draftAdd);
   if (parent) opts = opts.filter((d) => (d === PERSONAL) === (parent.dept === PERSONAL));
   opts = opts.filter((d) => (board === 'club' ? !isTeamD(d) : d === board));  // チームのボードではそのチームのタスクだけを足す
+  if (!parent) opts = opts.filter(canAddDept);  // 足せるのは自分の局（主将局はどこでも）
   $('#fDept').innerHTML = opts.map((d) => '<option value="' + esc(d) + '"' + (d === dept ? ' selected' : '') + '>' + esc(deptLabel(d)) + '</option>').join('');
   $('#fDeptLabel').textContent = '部局';
   $('#rowDept').hidden = team;  // チームのボードでは「チームの中の部局」を選ぶ
@@ -1806,6 +1846,7 @@ function openAdd(due, parent, preset) {
   fillParents(parent || null);
   // 「＋ 子」から来たときは、部局・カテゴリ・親は決まっている
   ['#fDept', '#fUnit', '#fCat', '#fPar'].forEach((x) => { $(x).disabled = !!parent; });
+  ['#fTask', '#fDue', '#fYearly'].forEach((x) => { $(x).disabled = false; });
   $('#fCatHint').textContent = parent ? '親タスクと同じ場所に入ります' : '';
   $('#fCatHint').hidden = !parent;
   $('#fOwner').disabled = false;
@@ -1863,6 +1904,7 @@ async function submitForm(e) {
       }
       const moved = !editing.parent && kidsOf(editing).length && (now.cat !== (editing.cat || '') || (now.unit != null && now.unit !== (editing.unit || '')));
       Object.keys(now).forEach((k) => { if (String(now[k]) !== String(editing[k] || '')) patch[k] = now[k]; });
+      if (!canEdit(editing)) Object.keys(patch).forEach((k) => { if (k !== 'memo') delete patch[k]; });  // 権限がなければメモだけ
       if (!Object.keys(patch).length) { $('#dlg').close(); return; }
       const r = await change(editing.id, patch, '保存しました', !patch.dept);  // 部のタスクにしたら戻せない（「元に戻す」を出さない）
       if (r === 'ok') $('#dlg').close();
@@ -2022,7 +2064,7 @@ $('#boardMenu').addEventListener('click', (e) => {
 document.addEventListener('click', (e) => { if (!$('#boardMenu').hidden && !e.target.closest('#boardMenu') && !e.target.closest('#tab-task')) closeBoardMenu(); }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#boardMenu').hidden) { closeBoardMenu(); $('#tab-task').focus(); } });
 $('#fScope').onchange = (e) => { scope = e.target.value; store.set('scope', scope); loadSel = null; render(); };
-$('#fRange').onchange = (e) => { range = e.target.value; store.set('range', range); render(); };
+$('#fRange').onchange = (e) => { range = e.target.value; store.set('range', range); render(); needOld(); };
 $('#mineUnit').onchange = (e) => { store.set('mineUnit:' + board, e.target.value); renderMine(); };
 // 探す：打つたびに出し直す。Esc で消す
 let qWasOn = false;
@@ -2632,6 +2674,10 @@ const kiOfName = (name) => (name === A.me.name ? A.me.ki : ((A.students.find((m)
 const gradeAt = (name, s) => { const k = kiOfName(name); const g = k && s.cy ? s.cy - 1999 - k : 0; return g >= 1 && g <= 6 ? g : 0; };
 // 答える必要のある枠か（正規練：名前の学年「学弐練」など。全体練は全員。朝練：競技に入っている人）
 const aNeed = (s, name) => { const g = gradeAt(name, s); if (g < 1 || g > 4) return false; return s.kind === '正規練' ? !(s.grades || []).length || s.grades.includes(g) : inSportOf(name).length > 0; };
+// 担任の候補か（『設定』の「担任のルール」。学弐練・全体練は学参肆、学参肆練は学肆）。学弐練の学参肆は出席は答えず担任だけ答える
+const aCand = (s, name) => (s.tg || []).includes(gradeAt(name, s));
+// まだ答えていない枠か：出る人は答え、担任の候補は「担任できる／できない」も
+const aTodo = (s, name, a) => s.phase === 'open' && ((aNeed(s, name) && !(a && a.ans)) || (aCand(s, name) && !(a && (a.req || a).tannin)));
 const aCanSeeAll = () => !A.me.teacher;  // 部員はみんなの答えと理由を見られる
 const aModes = () => {
   const m = [['ans', '回答'], ['cal', 'カレンダー']];
@@ -2670,11 +2716,13 @@ function aVal(s) {
   const b = a.req || a;
   return { ans: b.ans, reason: b.reason, time: b.time, tannin: b.tannin };
 }
+// まとめて「担任できる」にできる枠：締め切り前で、自分が担任の候補で、担任の欄がまだのもの
+const aTanFillable = (list) => list.filter((s) => s.phase === 'open' && aCand(s, A.me.name) && !(aMine(s.id) || {}).tannin && !(aDraft[s.id] || {}).tannin);
 // まとめて「出席」にできる枠：締め切り前で、自分が答える必要があり、まだ答えていないもの（正規練も朝練も）
 const aFillable = (list) => list.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !aMine(s.id) && !aDraft[s.id]);
 // 上の「出欠」の印：締め切り前で、まだ答えていない枠の数（来月の分も）
 function attBadge() {
-  const n = A && !A.me.teacher ? A.slots.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !(aMine(s.id) || {}).ans).length : 0;
+  const n = A && !A.me.teacher ? A.slots.filter((s) => aTodo(s, A.me.name, aMine(s.id))).length : 0;
   $('#attBn').hidden = !n;
   $('#attBn').textContent = n || '';
   $('#tab-att').setAttribute('aria-label', '出欠' + (n ? '（まだ答えていない枠 ' + n + '件）' : ''));
@@ -2692,7 +2740,9 @@ function renderAttAns() {
   }
   const fillable = aFillable(list);
   if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの ' + fillable.length + '件をまとめて「出席」にする' + (fillable.some((s) => s.kind === '朝練') ? '（朝練は「参加できる」）' : '') + '</button></p><p class="lead">休む日だけ、あとで直してから下の「送る」を押してください。</p>';
-  const todo = A.me.teacher ? 0 : list.filter((s) => s.phase === 'open' && aNeed(s, A.me.name) && !aMine(s.id) && !aDraft[s.id]).length;
+  const tanFill = A.me.teacher ? [] : aTanFillable(list);
+  if (tanFill.length) html += '<p><button type="button" class="iconbtn" id="aTanAll">担任の欄 ' + tanFill.length + '件をまとめて「できる」にする</button></p><p class="lead">あなたは' + esc(tanFill.map((s) => s.name).filter((v, i, a) => a.indexOf(v) === i).join('・')) + 'の担任の候補です。できない日だけ「できない」に直してください。</p>';
+  const todo = A.me.teacher ? 0 : list.filter((s) => !aDraft[s.id] && aTodo(s, A.me.name, aMine(s.id))).length;
   if (todo) html += '<p class="atodo">まだ答えていない枠：<b>' + todo + '件</b></p>';
   html += '<div class="acards">' + list.map((s) => (A.me.teacher ? aCardT(s) : aCard(s))).join('') + '</div>';
   $('#aBody').innerHTML = html;
@@ -2710,23 +2760,26 @@ function aCard(s) {
   const closed = s.phase === 'closed';
   const dirty = !!aDraft[s.id];
   const need = aNeed(s, A.me.name);
-  let h = '<div class="acard' + (dirty ? ' dirty' : '') + (!a && need && !closed ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
+  const cand = aCand(s, A.me.name);
+  const tanOnly = cand && !need;  // 学弐練の学参・学肆：出席は答えず、担任ができるかだけ
+  let h = '<div class="acard' + (dirty ? ' dirty' : '') + (!dirty && aTodo(s, A.me.name, a) ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
   h += '<div class="ahd">' + aHead(s) + '</div>';
-  h += '<div class="aph' + (s.phase === 'change' ? ' ch' : s.phase === 'today' ? ' td' : '') + '">' + esc(aPhaseText(s)) + (!need ? (s.kind === '朝練' ? '（競技に入っていないので答えなくても大丈夫です）' : '（あなたの学年は対象外です。出るときだけ答えてください）') : '') + '</div>';
+  h += '<div class="aph' + (s.phase === 'change' ? ' ch' : s.phase === 'today' ? ' td' : '') + '">' + esc(aPhaseText(s)) + (tanOnly ? '（あなたは担任の候補です。担任ができるかだけ答えてください）' : !need ? (s.kind === '朝練' ? '（競技に入っていないので答えなくても大丈夫です）' : '（あなたの学年は対象外です。出るときだけ答えてください）') : '') + '</div>';
+  if ((s.tl || []).length) h += '<div class="anow' + (s.tl.includes(A.me.name) ? ' atanme' : '') + '">担任：<b>' + esc(s.tl.join('、')) + '</b>' + (s.tl.includes(A.me.name) ? '（あなたも担任です）' : '') + '</div>';
   if (a && a.ans && (a.req || s.phase !== 'open')) h += '<div class="anow">今の答え：<b>' + esc(ansText(a)) + '</b>' + (a.via && a.via !== '事前' ? ' <small>' + esc(a.via) + '</small>' : '') + '</div>';
   if (a && a.req) h += '<div class="areq">申請中：<b>' + esc(ansText(a.req)) + '</b> ・ 主将局の承認待ち</div>';
   if (a && a.judge === '却下') h += '<div class="areq ng">前の変更申請は却下されました（' + esc(a.judgeBy) + '）</div>';
   if (a && a.roll) h += '<div class="anow">点呼：' + esc(a.roll) + '</div>';
-  if (!closed) {
+  if (!closed && !tanOnly) {
     h += '<div class="aopts" role="group" aria-label="答え">' + opts.map((o) => '<button type="button" data-ans="' + esc(o) + '" aria-pressed="' + (v.ans === o) + '" class="' + (AOK.includes(o) ? 'okb' : 'ngb') + '">' + esc(o) + '</button>').join('') + '</div>';
     if (v.ans && !AOK.includes(v.ans)) {
       h += '<div class="aform">';
       if (v.ans === '遅刻' || v.ans === '早退') h += '<label>' + (v.ans === '遅刻' ? '来られる時刻' : '出る時刻') + '<input type="time" data-atime value="' + esc(v.time || '') + '"></label>';
       h += '<label class="grow">理由（必須）<input type="text" data-areason maxlength="200" value="' + esc(v.reason || '') + '" placeholder="例：授業（実験）"></label></div>';
     }
-    if (s.kind === '正規練' && [2, 3].includes(gradeAt(A.me.name, s))) {
-      h += '<div class="atan">担任：' + ['できる', 'できない'].map((o) => '<button type="button" data-tan="' + o + '" aria-pressed="' + (v.tannin === o) + '">' + o + '</button>').join('') + '</div>';
-    }
+  }
+  if (!closed && cand) {
+    h += '<div class="atan">担任：' + ['できる', 'できない'].map((o) => '<button type="button" data-tan="' + o + '" aria-pressed="' + (v.tannin === o) + '">' + o + '</button>').join('') + '</div>';
   }
   if (aErr[s.id]) h += '<p class="msg">' + esc(aErr[s.id]) + '</p>';
   return h + '</div>';
@@ -2785,17 +2838,18 @@ function renderAttCal() {
   const mark = (s) => {
     if (A.me.teacher) { const t = aTMine(s.id); return t ? (t.ans === '来られる' ? '○' : t.ans === '未定' ? '△' : '×') : ''; }
     const a = aMine(s.id);
-    if (!a || !a.ans) return aNeed(s, A.me.name) && s.phase !== 'closed' ? '？' : '';
-    return { 出席: '○', 参加できる: '○', 遅刻: '遅', 早退: '早', 欠席: '×', 参加できない: '×' }[a.ans] || '';
+    const tan = (s.tl || []).includes(A.me.name) ? '担' : '';
+    if (!a || !a.ans) return (aTodo(s, A.me.name, a) && s.phase !== 'closed' ? '？' : '') + tan;
+    return ({ 出席: '○', 参加できる: '○', 遅刻: '遅', 早退: '早', 欠席: '×', 参加できない: '×' }[a.ans] || '') + tan;
   };
   if (window.matchMedia('(max-width: 640px)').matches) {  // スマホ：日付ごとの一覧
     const days = Object.keys(byDay).filter((k) => ymOf(k) === aMonth).sort();
-    $('#aBody').innerHTML = '<p class="legend"><span>右の印は自分の答え（？＝まだ）。点線＝確認前</span></p>' + (days.length ? '<div class="alist">' + days.map((k) => '<div class="aday' + (k === ks(today) ? ' is-today' : '') + '"><b class="num">' + esc(md(k)) + '</b><div>' +
+    $('#aBody').innerHTML = '<p class="legend"><span>右の印は自分の答え（？＝まだ・担＝あなたが担任）。点線＝確認前</span></p>' + (days.length ? '<div class="alist">' + days.map((k) => '<div class="aday' + (k === ks(today) ? ' is-today' : '') + '"><b class="num">' + esc(md(k)) + '</b><div>' +
       byDay[k].map((s) => '<button type="button" class="achip k' + (s.kind === '朝練' ? 1 : 0) + (s.ok ? '' : ' draft') + '" data-aslot="' + esc(s.id) + '"><span>' + esc(s.kind + ' ' + aTime(s)) +
         (s.kind === '朝練' && s.sports.length ? ' ' + s.sports.map(esc).join('・') : s.place ? ' ' + esc(s.place) : '') + '</span><b>' + mark(s) + '</b></button>').join('') + '</div></div>').join('') + '</div>' : '<div class="empty">この月の枠はまだありません</div>');
     return;
   }
-  let h = '<p class="legend"><span><i style="background:var(--c0)"></i>正規練</span><span><i style="background:var(--c2)"></i>朝練（決まった競技）</span><span><i style="border:1px dashed var(--muted)"></i>確認前</span><span>右の印は自分の答え（？＝まだ）</span></p>';
+  let h = '<p class="legend"><span><i style="background:var(--c0)"></i>正規練</span><span><i style="background:var(--c2)"></i>朝練（決まった競技）</span><span><i style="border:1px dashed var(--muted)"></i>確認前</span><span>右の印は自分の答え（？＝まだ・担＝あなたが担任）</span></p>';
   h += '<div class="grid acal"><div class="wd">' + ['月', '火', '水', '木', '金', '土', '日'].map((w) => '<span>' + w + '</span>').join('') + '</div>';
   for (let w = 0; w < weeks; w++) {
     h += '<div class="week">';
@@ -2828,6 +2882,7 @@ function aSummaryText(s) {
   A.students.forEach((m) => { g[m.name] = gradeAt(m.name, s); });
   const sortG = (a, b) => (g[b.name] || 0) - (g[a.name] || 0);
   let t = '【' + md(s.date) + ' ' + s.kind + ' ' + aTime(s) + (s.place ? ' ' + s.place : '') + '】\n';
+  if ((s.tl || []).length) t += '■担任（' + s.tl.length + '人）\n・' + s.tl.join('、') + '\n';
   if (s.kind === '正規練') {
     ['遅刻', '早退', '欠席'].forEach((k) => {
       const l = at.filter((a) => a.ans === k).sort(sortG);
@@ -2962,10 +3017,11 @@ function renderAttAdmin() {
     }).join('') + '</div>' : '<div class="empty">ありません</div>') + '</div>';
     // 未回答
     const open = list.filter((s) => s.phase !== 'closed');
-    const miss = A.students.map((m) => ({ m, n: open.filter((s) => aNeed(s, m.name) && !A.atts.some((a) => a.slot === s.id && a.name === m.name && a.ans)).length })).filter((o) => o.n);
+    const miss = A.students.map((m) => ({ m, n: open.filter((s) => aTodo(s, m.name, A.atts.find((a) => a.slot === s.id && a.name === m.name))).length })).filter((o) => o.n);
     const missText = ymLabel(aMonth) + 'の出欠が未回答の人（' + miss.length + '人）\n' + miss.map((o) => '・' + o.m.name + '（' + o.n + '件）').join('\n');
     h += '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の未回答（' + miss.length + '人）' + (miss.length ? ' <button type="button" class="sortbtn" data-copy="' + esc(missText) + '">コピー</button>' : '') + '</h3>' +
       (miss.length ? '<p class="achips">' + miss.map((o) => '<span>' + esc(gradeName(o.m.grade) + ' ' + o.m.name) + ' <small>' + o.n + '件</small></span>').join('') + '</p>' : '<div class="empty">みんな答えています</div>') + '</div>';
+    h += aTanninAdmin(list);
     // 指導者
     const ts = list.map((s) => ({ s, l: A.teacherAtts.filter((t) => t.slot === s.id) })).filter((o) => o.l.length);
     h += '<div class="lgroup"><h3>指導者の来られる日</h3>' + (ts.length ? '<div class="rows">' + ts.map((o) => '<div class="arow"><span class="grow">' + esc(md(o.s.date) + ' ' + o.s.kind) + '<br><small>' +
@@ -2994,6 +3050,30 @@ function renderAttAdmin() {
   }
   $('#aBody').innerHTML = h || '<div class="empty">ここで使えるものはありません</div>';
 }
+
+/* 担任（主将局）：枠ごとの担任の数 → 「担任を組む」 → 手で直す → 担任表をコピー */
+function aTanninAdmin(list) {
+  const ts = list.filter((s) => (s.tg || []).length);
+  let h = '<div class="lgroup" id="aTanBox"><h3>' + esc(ymLabel(aMonth)) + 'の担任（' + ts.length + '枠）';
+  if (ts.length) h += ' <button type="button" class="sortbtn" id="aTanMake">担任を組む（空いている枠）</button> <button type="button" class="sortbtn" id="aTanRedo">全部組み直す</button> <button type="button" class="sortbtn" id="aTanCopy">担任表をコピー</button>';
+  h += '</h3>';
+  if (!ts.length) return h + '<div class="empty">この月には担任のいる稽古がありません（担任のいる稽古は『設定』の「担任のルール」）</div></div>';
+  h += '<p class="lead">①枠ごとに学年別の担任の数を入れて「保存」→ ②締め切り（26日）のあと「担任を組む」：「担任できる」と答え、欠席でない人から、その月の回数が少ない順に選びます → ③男女の偏りなどは名前を直して「保存」。決まった担任はみんなの出欠のカレンダーと前日の一覧に出て、前日にSlackへ知らせます（『設定』にSlackのURLがあるとき）。</p><div class="rows">';
+  h += ts.map((s) => {
+    const can = A.atts.filter((a) => a.slot === s.id && a.tannin === 'できる' && a.ans !== '欠席');
+    const byG = (g) => can.filter((a) => gradeAt(a.name, s) === g).length;
+    return '<div class="arow atrow" data-tslot="' + esc(s.id) + '"><span class="grow">' + aHead(s) + '<br><small>担任：' +
+      s.tg.slice().reverse().map((g) => esc(gradeName(g)) + ' <input type="number" min="0" max="20" inputmode="numeric" class="atn" data-tg="' + g + '" value="' + (s.tn[g] || '') + '" aria-label="' + esc(gradeName(g)) + 'の担任の数"> 人（できる ' + byG(g) + '人）').join('　') + '</small><br>' +
+      '<input type="text" class="atl" value="' + esc((s.tl || []).join('、')) + '" placeholder="担任の名前（「、」区切り）。「担任を組む」で入ります" aria-label="担任の名前"></span>' +
+      '<button type="button" class="btn sm" data-tsave="' + esc(s.id) + '">保存</button></div>';
+  }).join('') + '</div></div>';
+  return h;
+}
+function aTanninText() {
+  const ts = A.slots.filter((s) => ymOf(s.date) === aMonth && (s.tg || []).length);
+  return ymLabel(aMonth) + 'の担任\n' + ts.map((s) => '【' + md(s.date) + ' ' + (s.name || s.kind) + ' ' + aTime(s) + (s.place ? ' ' + s.place : '') + '】\n' + ((s.tl || []).length ? s.tl.join('、') : '（まだ）')).join('\n');
+}
+const aPutSlot = (x) => { A.slots = A.slots.map((s) => (s.id === x.id ? Object.assign({}, s, x) : s)); };
 
 /* 枠を足す・直す */
 function aOpenSlot(s) {
@@ -3093,6 +3173,30 @@ $('#v-att').addEventListener('click', async (e) => {
     if (left.length && confirm(left.length + '人を「来ていない」にします：' + left.join('、'))) aRoll(left, '来ていない');
     return;
   }
+  if (t.id === 'aTanAll') {
+    aTanFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { tannin: 'できる' }));
+    renderAtt(); toast('できない日だけ直して、下の「送る」を押すと決まります'); return;
+  }
+  if (t.dataset.tsave) {
+    const row = t.closest('[data-tslot]');
+    const counts = {};
+    row.querySelectorAll('[data-tg]').forEach((x) => { counts[x.dataset.tg] = Number(x.value) || 0; });
+    const names = row.querySelector('.atl').value.split(/[、,，\s]+/).map((x) => x.trim()).filter(Boolean);
+    t.disabled = true;
+    try { aPutSlot((await api('setTannin', t.dataset.tsave, counts, names)).slot); toast('保存しました'); } catch (er) { toast(errMsg(er)); }
+    renderAtt(); return;
+  }
+  if (t.id === 'aTanMake' || t.id === 'aTanRedo') {
+    if (t.id === 'aTanRedo' && !confirm(ymLabel(aMonth) + 'の担任を、もう決まっている枠も全部組み直します。よいですか？')) return;
+    t.disabled = true;
+    try {
+      const r = await api('makeTannin', aMonth, t.id === 'aTanRedo');
+      r.slots.forEach(aPutSlot);
+      toast(r.made + '枠の担任を組みました' + (r.short.length ? '。足りない枠：' + r.short.map((x) => md(x.date) + ' ' + x.grade + ' ' + x.got + '/' + x.need).join('、') : ''));
+    } catch (er) { toast(errMsg(er)); }
+    renderAtt(); return;
+  }
+  if (t.id === 'aTanCopy') { aCopy(aTanninText()); return; }
   if (t.id === 'aAddSlot') { aOpenSlot(null); return; }
   if (t.dataset.aedit) { aOpenSlot(A.slots.find((x) => x.id === t.dataset.aedit)); return; }
   if (t.id === 'aOkAll') {
@@ -3245,6 +3349,7 @@ const demo = (() => {
   const asStudent = new URLSearchParams(location.search).get('as') === 'student';  // ?as=student：タスクなしの部員（学壱）
   const me = asTeacher ? { name: '森先生', dept: '', core: false, boss: false, teams: [], units: [], teacher: true }
     : asStudent ? { name: '島田', dept: '', core: false, boss: false, teams: [], units: [], teacher: false, noTasks: true }
+    : new URLSearchParams(location.search).get('as') === 'member' ? { name: '島田', dept: '外務', core: false, boss: false, teams: [], units: [], mine: ['外務', '広報'], lead: [] }  // ?as=member：局員
     : { name: '石田', dept: '主将局', core: true, boss: false, teams: ['新歓首脳'], units: ['新歓代表', 'SNS'] };
   // 個人年間目標の見本（来年分。名前・中身は架空）
   const GY = T.getMonth() >= 10 ? T.getFullYear() + 1 : T.getFullYear();
@@ -3294,14 +3399,15 @@ const demo = (() => {
   const aMk = (n, kind, start, end, place, extra) => {
     const s = Object.assign({ id: 'K' + String(an++).padStart(4, '0'), date: dd(n), start, end, kind, name: '', place, ok: true, sports: [], memo: '', updated: Date.now() }, extra || {});
     s.deadline = aDl(s.date); s.phase = aPhase(s); s.cy = aCy(s.date);
+    s.tg = { 学弐練: [3, 4], 全体練: [3, 4], 学参肆練: [4] }[s.name] || []; s.tn = s.tn || {}; s.tl = s.tl || [];
     aSlots.push(s);
     return s;
   };
   for (let i = -12; i <= 50; i++) {
     const w = add(T, i).getDay();
     const later = i > 25;
-    if (w === 2 || w === 4) aMk(i, '正規練', '18:00', '21:00', '柔道場', { ok: !later });
-    if (w === 6) aMk(i, '正規練', '13:00', '17:00', '一中（目黒区立第一中学校）', { ok: !later });
+    if (w === 2 || w === 4) aMk(i, '正規練', '18:00', '21:00', '柔道場', { ok: !later, name: w === 2 ? '学参肆練' : '全体練', tn: w === 4 ? { 4: 2, 3: 2 } : { 4: 2 }, tl: i < 0 ? ['石田', '北村'] : [] });
+    if (w === 6) aMk(i, '正規練', '13:00', '17:00', '一中（目黒区立第一中学校）', { ok: !later, name: '学弐練', tn: { 4: 1, 3: 2 } });
     if (w === 1 || w === 3 || w === 5) aMk(i, '朝練', '7:00', '8:30', '柔道場', { ok: !later, sports: i < 20 ? (i % 2 ? ['転体', '男子実戦'] : ['転陰']) : [] });
   }
   const aSport = { 転体: ['石田', '北村', '島田', '中西'], 転陰: ['上野', '坂井', '田村'], 男子実戦: ['青山', '久保', '中西'], 女子実戦: ['田村', '野口'], 男子展開: ['江口', '小野'], 女子展開: ['野口', '福田'] };
@@ -3321,6 +3427,13 @@ const demo = (() => {
   const aTeach = [{ slot: aSlots[8].id, name: '森先生', ans: '来られる', memo: '19時ごろから' }];
   const aFind = (id) => aSlots.find((s) => s.id === id);
   const attApi = {
+    setTannin(id, counts, names) { const x = aFind(id); x.tn = {}; Object.keys(counts || {}).forEach((g) => { if (counts[g] > 0) x.tn[g] = counts[g]; }); if (names) x.tl = names; return { slot: x }; },
+    makeTannin(ym, redo) {
+      const cnt = {}; const ls = aSlots.filter((x) => x.date.slice(0, 7) === ym && x.tg.length);
+      const made = ls.filter((x) => redo || !x.tl.length);
+      made.forEach((x) => { x.tl = []; Object.keys(x.tn).forEach((g) => { aStu.filter((m) => m.grade === Number(g) && aAtts.some((a) => a.slot === x.id && a.name === m.name && a.tannin === 'できる')).sort((a, b) => (cnt[a.name] || 0) - (cnt[b.name] || 0)).slice(0, x.tn[g]).forEach((m) => { x.tl.push(m.name); cnt[m.name] = (cnt[m.name] || 0) + 1; }); }); });
+      return { slots: ls, short: [], made: made.length };
+    },
     attData() {
       const core = !asTeacher && !asStudent;
       const leaderOf = Object.keys(aLead).filter((x) => aLead[x] === aMe);
@@ -3376,6 +3489,7 @@ const demo = (() => {
     },
   };
   return Object.assign(attApi, {
+    oldTasks() { return { tasks: [] }; },
     appData() { if (me.teacher || me.noTasks) return { me, today: ks(T), depts: [], statuses: [], members: [], tasks: [], draft: [], events: [], switchDate: '', teamUnits: {} }; return { me, today: ks(T), depts: ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', 'デジタル局', '個人', '新歓首脳'], statuses: ['要確認', '未着手', '進行中', '済', '不要'], members, tasks, draft, events, switchDate: dd(48), teamUnits }; },
     saveTask(id, change) {
       const t = tasks.concat(draft).find((x) => x.id === id);
