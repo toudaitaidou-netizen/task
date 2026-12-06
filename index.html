@@ -2643,6 +2643,13 @@ const ymLabel = (ym) => Number(ym.slice(0, 4)) + '年' + Number(ym.slice(5, 7)) 
 const aShort = { 正規練: '正', 朝練: '朝' };
 const gradeName = (g) => (A && A.grades[g]) || '';
 
+// 最初に開く月（月の後半は来月を開く）。前回の中身ですぐ出すときもここで決める
+function aInitMonth() {
+  if (aMonth || !A) return;
+  const t = A.today, d = Number(t.slice(8, 10));
+  aMonth = d >= A.rules.slotDueDay - 10 ? ymAdd(ymOf(t), 1) : ymOf(t);
+}
+
 async function loadAtt() {
   if (aLoading) return aLoading;
   if (!A && REMOTE) {  // 前回の中身があれば、すぐ出す
@@ -2660,10 +2667,7 @@ async function loadAtt() {
       if (!a) { a = { slot: id, name: nm, ans: '', reason: '', time: '', tannin: '', via: '', req: null, judge: '', judgeBy: '', roll: '', rollBy: '' }; A.atts.push(a); }
       a.roll = v; a.rollBy = v ? A.me.name : '';
     })));
-    if (!aMonth) {
-      const t = A.today, d = Number(t.slice(8, 10));
-      aMonth = d >= A.rules.slotDueDay - 10 ? ymAdd(ymOf(t), 1) : ymOf(t);  // 月の後半は来月を開く
-    }
+    aInitMonth();
     if (view === 'att') renderAtt();
     attBadge();
   }, (e) => { $('#aBody').innerHTML = '<div class="err">' + esc(errMsg(e)) + '</div>'; }).finally(() => { aLoading = null; });
@@ -2698,6 +2702,7 @@ const ansText = (a) => a.ans + (a.time ? ' ' + a.time : '') + (a.reason ? '（' 
 
 function renderAtt() {
   if (!A) { $('#aBody').innerHTML = '<div class="empty">読み込み中…</div>'; if (!aLoading) loadAtt(); return; }
+  aInitMonth();
   const modes = aModes();
   if (!modes.some((m) => m[0] === aMode)) aMode = 'ans';
   $('#aModeSeg').innerHTML = modes.map(([k, l]) => '<button type="button" data-amode="' + k + '" aria-pressed="' + (k === aMode) + '">' + l + '</button>').join('');
