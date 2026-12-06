@@ -1004,10 +1004,12 @@ function useData(data) {
   render();
   needOld();
 }
+let gPre = null;   // 開いた直後に頼んだ目標（今年の分）
 let attPre = null;  // 開いた直後に頼んだ出欠（タスクと同時に取りに行く）
 async function load(quiet) {
   let early = false;
   if (!D && REMOTE && !attPre && !A) { attPre = api('attData'); attPre.catch(() => {}); }
+  if (!D && REMOTE && !gPre && !G) { gPre = api('goalData'); gPre.catch(() => {}); }
   if (!D && REMOTE) {
     const c = cached();
     if (c) {
@@ -1026,7 +1028,7 @@ async function load(quiet) {
     if (early) { $('#who').textContent = D.me.name + ' さん（前回の内容）'; toast('最新にできませんでした：' + errMsg(e)); return; }
     if (quiet) return;
     $('#who').textContent = '';
-    document.querySelector('main').innerHTML = '<div class="err"><b>開けませんでした。</b><br>' + esc(errMsg(e)) + '</div>';
+    document.querySelector('main').innerHTML = '<div class="err"><b>開けませんでした。</b><br>' + esc(errMsg(e)) + '<br><button type="button" class="btn primary" style="margin-top:10px" onclick="location.reload()">読み込み直す</button></div>';
     $('#fab').hidden = true;
   }
 }
@@ -2072,7 +2074,7 @@ $('#mineUnit').onchange = (e) => { store.set('mineUnit:' + board, e.target.value
 let qWasOn = false;
 $('#q').addEventListener('input', () => { const on = !!qWords().length; render(); if (on !== qWasOn) window.scrollTo(0, 0); qWasOn = on; });
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; qWasOn = false; render(); } });
-$('#reload').onclick = () => load().then(() => (G ? loadGoals() : null)).then(() => (A ? loadAtt() : null)).then(() => toast('最新にしました'));
+$('#reload').onclick = () => { if (!$('#aBar')) { location.reload(); return; } load().then(() => (G ? loadGoals() : null)).then(() => (A ? loadAtt() : null)).then(() => toast('最新にしました')); };
 const step = (n) => {
   if (mode === 'month') month = new Date(month.getFullYear(), month.getMonth() + n, 1, 12);
   else wk = add(wk, 28 * n);
@@ -2245,15 +2247,25 @@ function gChain(g) {
 
 async function loadGoals(year) {
   if (gLoading) return gLoading;
-  gLoading = api('goalData', year || (G ? G.year : undefined)).then((data) => {
-    G = data;
-    if (!gWhoSet) { gWho = G.me.teacher ? null : G.me.name; gWhoSet = true; }
-    if (gWho && gWho !== G_MEET && !gPerson(gWho)) gWho = null;
-    if (!gMonth) { const [y, m] = D.today.split('-').map(Number); gMonth = G.year === y ? m : 1; }
+  // 前回の中身があれば、すぐ出す（今年の分だけ）
+  if (!G && !year && REMOTE) {
+    const c = store.get('gcache', null);
+    if (c && c.u === auth.u && c.k === auth.k && c.G && Date.now() - c.at < 7 * 864e5) { gUse(c.G); if (view === 'goal') renderGoal(); }
+  }
+  const pre = !year ? gPre : null; gPre = null;
+  gLoading = (pre || api('goalData', year || (G ? G.year : undefined))).then((data) => {
+    gUse(data);
+    if (REMOTE && data.year === data.nowYear) store.set('gcache', { u: auth.u, k: auth.k, at: Date.now(), G: data });
   }).catch((e) => { if (!G) $('#gBody').innerHTML = '<div class="err"><b>目標を開けませんでした。</b><br>' + esc(errMsg(e)) + '</div>'; else toast('最新にできませんでした：' + errMsg(e)); })
     .finally(() => { gLoading = null; });
   await gLoading;
   if (view === 'goal') renderGoal();
+}
+function gUse(data) {
+    G = data;
+    if (!gWhoSet) { gWho = G.me.teacher ? null : G.me.name; gWhoSet = true; }
+    if (gWho && gWho !== G_MEET && !gPerson(gWho)) gWho = null;
+    if (!gMonth && D) { const [y, m] = D.today.split('-').map(Number); gMonth = G.year === y ? m : 1; }
 }
 
 function renderGoal() {
