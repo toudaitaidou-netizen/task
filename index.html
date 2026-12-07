@@ -2944,7 +2944,7 @@ function aSummaryText(s) {
   A.students.forEach((m) => { g[m.name] = gradeAt(m.name, s); });
   const sortG = (a, b) => (g[b.name] || 0) - (g[a.name] || 0);
   let t = '【' + md(s.date) + ' ' + s.kind + ' ' + aTime(s) + (s.place ? ' ' + s.place : '') + '】\n';
-  if ((s.tl || []).length) t += '■担任（' + s.tl.length + '人）\n・' + s.tl.join('、') + '\n';
+  if ((s.tl || []).length) t += '■担任（' + s.tl.length + '人）\n・' + s.tl.join('、') + '\n' + ((s.sw || []).length ? '■担任の代わりを探しています\n・' + s.sw.join('、') + '\n' : '');
   if (s.kind === '正規練') {
     ['遅刻', '早退', '欠席'].forEach((k) => {
       const l = at.filter((a) => a.ans === k).sort(sortG);
