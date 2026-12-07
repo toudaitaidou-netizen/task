@@ -2782,7 +2782,7 @@ function renderAttAns() {
   const dl = (() => { const d = new Date(Number(aMonth.slice(0, 4)), Number(aMonth.slice(5, 7)) - 2, r.deadlineDay, 12); return (d.getMonth() + 1) + '/' + d.getDate(); })();
   let html = A.me.teacher
     ? '<p class="lead">稽古に来ていただける日を選んでください（あとから何度でも直せます）。部員の回答とは別に記録されます。</p>'
-    : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。遅刻・早退・欠席は理由が必要です。締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は開始の' + r.todayBefore + '分前まで「当日連絡」できます。</p>';
+    : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。遅刻・早退・欠席は理由が必要です。締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は' + aTodayLimit() + '「当日連絡」できます。</p>';
   if (!list.length) {
     $('#aBody').innerHTML = html + '<div class="empty">この月の枠はまだありません' + (A.me.gaimu ? '（「管理」から足せます）' : '') + '</div>';
     return;
@@ -2799,9 +2799,16 @@ function renderAttAns() {
 function aPhaseText(s) {
   if (s.phase === 'open') return '締め切り ' + md(s.deadline);
   if (s.phase === 'change') return '締め切りのあと：変えると「変更申請」（主将局の承認待ち）';
-  if (s.phase === 'today') return '当日連絡（開始の' + A.rules.todayBefore + '分前まで）';
+  if (s.phase === 'today') return '当日連絡（' + aTodayLimit() + '）';
+  if (s.date === A.today && !A.me.teacher) return 'もう画面からは変えられません。遅刻・欠席などは主将に直接連絡してください';
   return 'もう変えられません';
 }
+const aTodayLimit = () => (A.rules.todayBefore > 0 ? '開始の' + A.rules.todayBefore + '分前まで' : '開始時刻まで');
+// 担任の交代：まだ始まっていない枠で、自分が代われるか（同じ学年の候補で、担任でなく、欠席でない）
+const aMinOf = (t) => { const m = String(t || '').match(/^(\d+):(\d+)/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const aStarted = (s) => s.date < A.today || (s.date === A.today && aMinOf(s.start) != null && A.nowMin >= aMinOf(s.start));
+const aGradeOf = (name) => { const m = (A.students || []).find((x) => x.name === name); return m ? m.grade : 0; };
+const aCanTake = (s, from) => !aStarted(s) && !(s.tl || []).includes(A.me.name) && aCand(s, A.me.name) && aGradeOf(from) === A.me.grade && (aMine(s.id) || {}).ans !== '欠席';
 function aCard(s) {
   const a = aMine(s.id);
   const v = aVal(s);
@@ -2814,7 +2821,13 @@ function aCard(s) {
   let h = '<div class="acard' + (dirty ? ' dirty' : '') + (!dirty && aMiss(s, A.me.name, a) ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
   h += '<div class="ahd">' + aHead(s) + '</div>';
   h += '<div class="aph' + (s.phase === 'change' ? ' ch' : s.phase === 'today' ? ' td' : '') + '">' + esc(aPhaseText(s)) + (tanOnly ? '（あなたは担任の候補です。担任ができるかだけ答えてください）' : !need ? (s.kind === '朝練' ? '（競技に入っていないので答えなくても大丈夫です）' : '（あなたの学年は対象外です。出るときだけ答えてください）') : '') + '</div>';
-  if ((s.tl || []).length) h += '<div class="anow' + (s.tl.includes(A.me.name) ? ' atanme' : '') + '">担任：<b>' + esc(s.tl.join('、')) + '</b>' + (s.tl.includes(A.me.name) ? '（あなたも担任です）' : '') + '</div>';
+  if ((s.tl || []).length) {
+    const mine = s.tl.includes(A.me.name), sw = s.sw || [];
+    h += '<div class="anow' + (mine ? ' atanme' : '') + '">担任：<b>' + esc(s.tl.join('、')) + '</b>' + (mine ? '（あなたも担任です）' : '');
+    if (mine && !aStarted(s)) h += sw.includes(A.me.name) ? '<br><small>代わりを募集中です。だれかが「代わる」を押すと入れかわります</small> <button type="button" class="sortbtn" data-tswap="cancel" data-s="' + esc(s.id) + '">募集をやめる</button>' : ' <button type="button" class="sortbtn" data-tswap="ask" data-s="' + esc(s.id) + '">代わってほしい</button>';
+    sw.filter((n) => n !== A.me.name).forEach((n) => { h += '<br><small>' + esc(n) + 'さんが代わりを探しています</small>' + (aCanTake(s, n) ? ' <button type="button" class="sortbtn" data-tswap="take" data-s="' + esc(s.id) + '" data-from="' + esc(n) + '">代わる</button>' : ''); });
+    h += '</div>';
+  }
   if (a && a.ans && (a.req || s.phase !== 'open')) h += '<div class="anow">今の答え：<b>' + esc(ansText(a)) + '</b>' + (a.via && a.via !== '事前' ? ' <small>' + esc(a.via) + '</small>' : '') + '</div>';
   if (a && a.req) h += '<div class="areq">申請中：<b>' + esc(ansText(a.req)) + '</b> ・ 主将局の承認待ち</div>';
   if (a && a.judge === '却下') h += '<div class="areq ng">前の変更申請は却下されました（' + esc(a.judgeBy) + '）</div>';
@@ -3067,7 +3080,7 @@ function renderAttAdmin() {
     // 未回答
     const open = list.filter((s) => s.phase !== 'closed');
     const miss = A.students.map((m) => ({ m, n: open.filter((s) => aMiss(s, m.name, A.atts.find((a) => a.slot === s.id && a.name === m.name))).length })).filter((o) => o.n);
-    const missText = ymLabel(aMonth) + 'の出欠が未回答の人（' + miss.length + '人）\n' + miss.map((o) => '・' + o.m.name + '（' + o.n + '件）').join('\n');
+    const missText = aMissSlack(open, miss);
     h += '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の未回答（' + miss.length + '人）' + (miss.length ? ' <button type="button" class="sortbtn" data-copy="' + esc(missText) + '">コピー</button>' : '') + '</h3>' +
       (miss.length ? '<p class="achips">' + miss.map((o) => '<span>' + esc(gradeName(o.m.grade) + ' ' + o.m.name) + ' <small>' + o.n + '件</small></span>').join('') + '</p>' : '<div class="empty">みんな答えています</div>') + '</div>';
     h += aTanninAdmin(list);
@@ -3100,6 +3113,19 @@ function renderAttAdmin() {
   $('#aBody').innerHTML = h || '<div class="empty">ここで使えるものはありません</div>';
 }
 
+// Slackに貼る催促の文：出欠がまだの人と、担任ができるかがまだの人を分けて名前を出す（メールは見てもらえないため。学生 2026-12-07）
+function aMissSlack(open, miss) {
+  const of = (m, kind) => open.filter((s) => { const a = A.atts.find((x) => x.slot === s.id && x.name === m.name); return kind === 'ans' ? (aNeed(s, m.name) && !(a && a.ans)) : (aCand(s, m.name) && !(a && (a.req || a).tannin)); }).length;
+  const ans = miss.map((o) => ({ m: o.m, n: of(o.m, 'ans') })).filter((o) => o.n);
+  const tan = miss.map((o) => ({ m: o.m, n: of(o.m, 'tan') })).filter((o) => o.n);
+  const line = (l) => l.map((o) => o.m.name + '（' + o.n + '件）').join('、');
+  let t = '【' + ymLabel(aMonth) + 'の出欠のお願い】\nまだ答えていない人がいます。メールで届いた自分用のURL（タスク画面）の「出欠」から答えてください。';
+  const dl = open.find((s) => s.phase === 'open');
+  if (dl) t += '締め切りは' + md(dl.deadline) + 'です。';
+  if (ans.length) t += '\n■出欠がまだ（' + ans.length + '人）：' + line(ans);
+  if (tan.length) t += '\n■担任ができるかがまだ（' + tan.length + '人）：' + line(tan);
+  return t;
+}
 /* 担任（主将局）：枠ごとの担任の数 → 「担任を組む」 → 手で直す → 担任表をコピー */
 function aTanninAdmin(list) {
   const ts = list.filter((s) => (s.tg || []).length);
@@ -3113,7 +3139,7 @@ function aTanninAdmin(list) {
     const byG = (g) => can.filter((a) => gradeAt(a.name, s) === g).length;
     return '<div class="arow atrow" data-tslot="' + esc(s.id) + '"><span class="grow">' + aHead(s) + '<br><small>担任：' +
       s.tg.slice().reverse().map((g) => esc(gradeName(g)) + ' <input type="number" min="0" max="20" inputmode="numeric" class="atn" data-tg="' + g + '" value="' + (s.tn[g] || '') + '" aria-label="' + esc(gradeName(g)) + 'の担任の数"> 人（できる ' + byG(g) + '人）').join('　') + '</small><br>' +
-      '<input type="text" class="atl" value="' + esc((s.tl || []).join('、')) + '" placeholder="担任の名前（「、」区切り）。「担任を組む」で入ります" aria-label="担任の名前"></span>' +
+      ((s.sw || []).length ? '<small>代わり募集中：' + esc(s.sw.join('、')) + '</small><br>' : '') + '<input type="text" class="atl" value="' + esc((s.tl || []).join('、')) + '" placeholder="担任の名前（「、」区切り）。「担任を組む」で入ります" aria-label="担任の名前"></span>' +
       '<button type="button" class="btn sm" data-tsave="' + esc(s.id) + '">保存</button></div>';
   }).join('') + '</div></div>';
   return h;
@@ -3246,6 +3272,16 @@ $('#v-att').addEventListener('click', async (e) => {
     renderAtt(); return;
   }
   if (t.id === 'aTanCopy') { aCopy(aTanninText()); return; }
+  if (t.dataset.tswap) {
+    const act = t.dataset.tswap;
+    if (act === 'take' && !confirm(t.dataset.from + 'さんの代わりに担任をします。よいですか？')) return;
+    t.disabled = true;
+    try {
+      aPutSlot((await api('tanninSwap', t.dataset.s, act, t.dataset.from || '')).slot);
+      toast(act === 'ask' ? '代わりを募集しました。だれかが「代わる」を押すと入れかわります' : act === 'take' ? '担任を代わりました' : '募集をやめました');
+    } catch (er) { toast(errMsg(er)); }
+    renderAtt(); return;
+  }
   if (t.id === 'aAddSlot') { aOpenSlot(null); return; }
   if (t.dataset.aedit) { aOpenSlot(A.slots.find((x) => x.id === t.dataset.aedit)); return; }
   if (t.id === 'aOkAll') {
@@ -3477,6 +3513,12 @@ const demo = (() => {
   const aFind = (id) => aSlots.find((s) => s.id === id);
   const attApi = {
     setTannin(id, counts, names) { const x = aFind(id); x.tn = {}; Object.keys(counts || {}).forEach((g) => { if (counts[g] > 0) x.tn[g] = counts[g]; }); if (names) x.tl = names; return { slot: x }; },
+    tanninSwap(id, act, from) {
+      const x = aFind(id); x.sw = (x.sw || []).filter((n) => n !== aMe && n !== from);
+      if (act === 'ask') x.sw.push(aMe);
+      if (act === 'take') x.tl = x.tl.map((n) => (n === from ? aMe : n));
+      return { slot: x };
+    },
     makeTannin(ym, redo) {
       const cnt = {}; const ls = aSlots.filter((x) => x.date.slice(0, 7) === ym && x.tg.length);
       const made = ls.filter((x) => redo || !x.tl.length);
@@ -3488,7 +3530,7 @@ const demo = (() => {
       const leaderOf = Object.keys(aLead).filter((x) => aLead[x] === aMe);
       return {
         me: { name: aMe, teacher: asTeacher, grade: (aStu.find((m) => m.name === aMe) || {}).grade || 0, ki: (aStu.find((m) => m.name === aMe) || {}).ki || 0, dept: asStudent ? '' : '主将局', core, gaimu: core, roll: core || leaderOf.length > 0, rollAll: core, leaderOf },
-        now: Date.now(), today: ks(T), nowMin: 720, rules: { deadlineDay: 26, slotDueDay: 24, todayBefore: 60 },
+        now: Date.now(), today: ks(T), nowMin: 720, rules: { deadlineDay: 26, slotDueDay: 24, todayBefore: 0 },
         kinds: ['正規練', '朝練'], answers: { 正規練: ['出席', '遅刻', '早退', '欠席'], 朝練: ['参加できる', '参加できない'] }, tAnswers: ['来られる', '来られない', '未定'],
         sports: Object.keys(aSport), grades: ['', '学壱', '学弐', '学参', '学肆', '学伍', '学陸'],
         slots: aSlots, atts: asTeacher ? [] : aAtts, students: asTeacher ? [] : aStu,
