@@ -269,6 +269,7 @@ body.big .meet .lgroup h3 { font-size: 17px; }
 /* 個人のタスク（自分だけに見える）：中が白い丸と「自分だけ」の印 */
 .dot.mine { background: transparent; border: 2px solid var(--accent); width: 9px; height: 9px; }
 .badge.mine { background: var(--accent-soft); color: var(--accent); }
+.badge.past { border: 1px solid var(--muted); color: var(--muted); }
 .dhint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .place { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
 .place .step { display: grid; grid-template-columns: 5.5em 1fr; align-items: center; gap: 8px; }
@@ -1162,13 +1163,13 @@ function rowHtml(t, ord, inPar, take) {
     '<label class="tick"><input type="checkbox" data-tick="' + esc(t.id) + '"' + (done ? ' checked' : '') + (canTick ? '' : ' disabled') +
     ' aria-label="' + esc(t.task) + ' を済にする"></label>' +
     '<button type="button" class="rmain" data-id="' + esc(t.id) + '">' +
-    '<span class="rt">' + dotHtml(t.dept) + '<span>' + esc(t.task) + '</span>' + (t.dept === PERSONAL ? '<span class="badge mine">自分だけ</span>' : '') +
+    '<span class="rt">' + dotHtml(t.dept) + '<span>' + esc(t.task) + '</span>' + (t.past ? '<span class="badge past">' + esc(t.past) + '</span>' : '') + (t.dept === PERSONAL ? '<span class="badge mine">自分だけ</span>' : '') +
     (t.to ? '<span class="badge ext">提出物</span>' : '') + (t.status === '要確認' ? '<span class="badge check">要確認</span>' : '') +
     (t.status === '進行中' ? '<span class="badge" style="background:var(--accent-soft);color:var(--accent)">進行中</span>' : '') + kidsBadge(ks) + '</span>' +
     '<span class="rm">' + (p ? '<span class="pn">▸ 親：' + esc(p.task) + '</span>' : '') + '<span>' + esc(placeText(t) || t.dept) + '</span><span class="own">' + esc(t.owner || '担当なし') + '</span><span>' + rel(t) + '</span>' +
     (t.to ? '<span>提出先：' + esc(t.to) + '</span>' : '') + '</span></button>' +
     (take ? '<button type="button" class="take" data-take="' + esc(t.id) + '" aria-label="' + esc(t.task) + ' を自分の担当にする">自分がやる</button>' : '') +
-    (ord ? '<span class="ord"><button type="button" data-move="-1" data-mid="' + esc(t.id) + '" aria-label="' + esc(t.task) + ' を上へ"' + (ord.first ? ' disabled' : '') + '>↑</button>' +
+    (ord && !t.past ? '<span class="ord"><button type="button" data-move="-1" data-mid="' + esc(t.id) + '" aria-label="' + esc(t.task) + ' を上へ"' + (ord.first ? ' disabled' : '') + '>↑</button>' +
       '<button type="button" data-move="1" data-mid="' + esc(t.id) + '" aria-label="' + esc(t.task) + ' を下へ"' + (ord.last ? ' disabled' : '') + '>↓</button></span>' : '') + '</div>';
 }
 const rowsHtml = (list, ord) => '<div class="rows">' + list.map((t, i) => rowHtml(t, ord ? { first: i === 0, last: i === list.length - 1 } : null)).join('') + '</div>';
@@ -1703,7 +1704,7 @@ function openEdit(id) {
   const t = allTasks().find((x) => x.id === id);
   if (!t) return;
   editing = t;
-  $('#dlgTitle').textContent = t.draft ? '来年の下書きのタスクを直す' : 'タスクを直す';
+  $('#dlgTitle').textContent = t.past ? t.past + 'のタスク（見るだけ）' : t.draft ? '来年の下書きのタスクを直す' : 'タスクを直す';
   $('#fYearly').checked = isYearly(t.kind);
   $('#fTask').value = t.task;
   $('#fDue').value = t.due;
@@ -1767,6 +1768,10 @@ function openEdit(id) {
   if (!ed) { ['#fOwner', '#fUnit', '#fCat', '#fDept'].forEach((x) => { $(x).disabled = true; }); $('#fStatus').querySelectorAll('input').forEach((x) => { x.disabled = true; }); }
   $('#fSplit').hidden = $('#fSplit').hidden || !ed;
   if (!ed) $('#fMsg').textContent = NO_EDIT;
+  // 去年までの分：メモも書けない・保存ボタンを出さない
+  $('#fMemo').disabled = !!t.past;
+  $('#fSave').hidden = !!t.past;
+  if (t.past) $('#fMsg').textContent = t.past + 'に済んだタスクです（『過去の台帳』）。見るだけで、直すことはできません。';
   openDlg($('#dlg'));
 }
 
@@ -1774,17 +1779,19 @@ function openEdit(id) {
 // 期限・担当・状態などを直せる：担当本人（「〇〇みんな」の人も）・その局の局長と副局長・主将局。個人・チームのタスクは見える人みんな
 // それ以外の人は、見る・メモを書き足す・自分の局の担当なしを「自分がやる」だけ
 function canEdit(t) {
+  if (t && t.past) return false;  // 去年までの分（『過去の台帳』）は見るだけ
   if (!t || !D || D.me.core || t.dept === PERSONAL || isTeamD(t.dept)) return true;
   if (t.owner && (t.owner === D.me.name || (isGroup(t) && meInGroup(t)))) return true;
   return (D.me.lead || []).includes(t.dept);
 }
-const canClaim = (t) => !t.owner && (canEdit(t) || (D.me.mine || []).includes(t.dept));
+const canClaim = (t) => !t.past && !t.owner && (canEdit(t) || (D.me.mine || []).includes(t.dept));
 // 足せる局：自分の局（『メンバー』の部局・所属の局）。主将局はどこでも
 const canAddDept = (d) => d === PERSONAL || isTeamD(d) || (D.me.core ? true : d !== '主将局' && ((D.me.mine || []).includes(d) || D.me.dept === d));
 const NO_EDIT = '期限・担当・状態を直せるのは、担当の人・その局の局長と副局長・主将局です。メモは書き足せます（保存すると残ります）。';
 
 // 消せるのは、足した本人と主務・主将だけ（サーバーでも同じ確認をする）
 function canDelete(t) {
+  if (t.past) return false;
   const m = String(t.source || '').match(/^(?:タスク画面|フォーム(?:＋AI)?)（(.+)）$/);
   return !!(D.me.boss || (m && m[1] === D.me.name));
 }
@@ -1875,6 +1882,8 @@ function openAdd(due, parent, preset) {
   $('#fDel').hidden = true;
   $('#fMsg').textContent = parent ? '期限は親と同じ日にしてあります。1人・1回で終わる作業に分けてください。足したあと、続けて次も足せます。' : '';
   $('#fSave').textContent = '足す';
+  $('#fSave').hidden = false;
+  $('#fMemo').disabled = false;
   syncPersonal();
   openDlg($('#dlg'));
   setTimeout(() => $("#fTask").focus(), 30);
@@ -3580,7 +3589,7 @@ const demo = (() => {
     },
   };
   return Object.assign(attApi, {
-    oldTasks() { return { tasks: [] }; },
+    oldTasks() { return { tasks: [{ id: 'T9001', dept: '外務', task: '去年の体育館予約（見本）', due: '2026-03-10', owner: '', status: '済', parent: '', kind: '毎年', to: '', memo: '', updated: 0, source: '', draft: false, order: 0, unit: '', cat: '', past: '2025年度' }] }; },
     appData() { if (me.teacher || me.noTasks) return { me, today: ks(T), depts: [], statuses: [], members: [], tasks: [], draft: [], events: [], switchDate: '', teamUnits: {} }; return { me, today: ks(T), depts: ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', 'デジタル局', '個人', '新歓首脳'], statuses: ['要確認', '未着手', '進行中', '済', '不要'], members, tasks, draft, events, switchDate: dd(48), teamUnits }; },
     saveTask(id, change) {
       const t = tasks.concat(draft).find((x) => x.id === id);
