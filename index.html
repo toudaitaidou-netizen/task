@@ -2965,7 +2965,7 @@ function aSummaryText(s) {
   if (s.kind === '正規練') {
     ['遅刻', '早退', '欠席'].forEach((k) => {
       const l = at.filter((a) => a.ans === k).sort(sortG);
-      t += '■' + k + '（' + l.length + '人）\n' + (l.length ? l.map((a) => '・' + gradeName(g[a.name]) + ' ' + a.name + (a.time ? ' ' + a.time : '')).join('\n') : '・なし') + '\n';
+      t += '■' + k + '（' + l.length + '人）\n' + (l.length ? l.map((a) => '・' + gradeName(g[a.name]) + ' ' + a.name + (a.time ? ' ' + a.time : '') + (a.reason ? '（' + a.reason + '）' : '')).join('\n') : '・なし') + '\n';
     });
     const reqs = at.filter((a) => a.req);
     if (reqs.length) t += '■変更申請中（' + reqs.length + '人）\n' + reqs.map((a) => '・' + a.name + '：' + ansText(a) + ' → ' + ansText(a.req)).join('\n') + '\n';
