@@ -460,6 +460,7 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .att .calbar .seg2 { margin-left: 0; }
 .amb { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .amb h2 { margin: 0 4px; font-size: 18px; min-width: 6.5em; text-align: center; }
+.amb { flex-wrap: wrap; } .akind { display: inline-flex; }
 .acards { display: flex; flex-direction: column; gap: 10px; padding-bottom: 80px; }
 .acard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; scroll-margin: 90px; }
 .acard.unans { border-left: 4px solid var(--ext); }
@@ -722,7 +723,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
   <section id="v-att" class="att" aria-labelledby="tab-att" hidden>
     <div class="calbar">
       <div class="seg2" id="aModeSeg" role="group" aria-label="出欠の見方"></div>
-      <span class="amb" id="aMonthBar"><button class="nav" id="aPrev" type="button" aria-label="前の月">‹</button><h2 id="aMTitle" class="num"></h2><button class="nav" id="aNext" type="button" aria-label="次の月">›</button></span>
+      <span class="amb" id="aMonthBar"><button class="nav" id="aPrev" type="button" aria-label="前の月">‹</button><h2 id="aMTitle" class="num"></h2><button class="nav" id="aNext" type="button" aria-label="次の月">›</button><span class="seg2 akind" id="aKindSeg" role="group" aria-label="表示する練習"></span></span>
     </div>
     <div id="aBody"><div class="empty">読み込み中…</div></div>
     <div class="abar" id="aBar" hidden><span id="aBarN"></span><button type="button" class="btn primary" id="aSend">送る</button></div>
@@ -2678,7 +2679,8 @@ let aDraft = {};       // 送る前の答え（枠ID → {ans, reason, time, tan
 let aErr = {};         // 送ったときの返事（枠ID → 文）
 let aDay = null;       // 前日・点呼で選んでいる枠
 let aEditing = null;   // 直している枠（足すときは null）
-const AOK = ['出席', '参加できる'];
+const AOK = ['出席', '行ける'];
+const TAN_OK = ['希望', '可', '遅刻'];
 const ymOf = (s) => s.slice(0, 7);
 const ymAdd = (ym, n) => { const d = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1, 12); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const ymLabel = (ym) => Number(ym.slice(0, 4)) + '年' + Number(ym.slice(5, 7)) + '月';
@@ -2728,7 +2730,7 @@ const inSportOf = (name) => A.sports.filter((x) => (A.sportMembers[x] || []).inc
 const kiOfName = (name) => (name === A.me.name ? A.me.ki : ((A.students.find((m) => m.name === name) || {}).ki || 0));
 const gradeAt = (name, s) => { const k = kiOfName(name); const g = k && s.cy ? s.cy - 1999 - k : 0; return g >= 1 && g <= 6 ? g : 0; };
 // 答える必要のある枠か（正規練：名前の学年「学弐練」など。全体練は全員。朝練：競技に入っている人）
-const aNeed = (s, name) => { const g = gradeAt(name, s); if (g < 1 || g > 4) return false; return s.kind === '正規練' ? !(s.grades || []).length || s.grades.includes(g) : inSportOf(name).length > 0; };
+const aNeed = (s, name) => { const g = gradeAt(name, s); if (g < 1 || g > 4) return false; return s.kind === '正規練' ? !(s.grades || []).length || s.grades.includes(g) : true; };  // 朝練も全員
 // 担任の候補か（『設定』の「担任のルール」。学弐練・全体練は学参肆、学参肆練は学肆）。学弐練の学参肆は出席は答えず担任だけ答える
 const aCand = (s, name) => (s.tg || []).includes(gradeAt(name, s));
 // まだ答えていない枠か：出る人は答え、担任の候補は「担任できる／できない」も
@@ -2742,6 +2744,11 @@ const aModes = () => {
   if (A.me.gaimu || A.me.core || A.me.leaderOf.length) m.push(['admin', '管理']);
   return m;
 };
+// 表示する練習の切りかえ：正規練／朝練／自分の参加練習（対象の正規練・担任の正規練・自分の競技がやる朝練）
+let aKindF = store.get('akind') || '正規練';
+const aShow = (s) => aKindF === 'mine'
+  ? (s.kind === '正規練' ? aNeed(s, A.me.name) || (s.tl || []).includes(A.me.name) : (s.sports || []).some((x) => (A.sportMembers[x] || []).includes(A.me.name)))
+  : s.kind === aKindF;
 const aTime = (s) => s.start + (s.end ? '–' + s.end : '');
 const aHead = (s) => '<b>' + esc(md(s.date)) + '</b> <span class="ak k' + (s.kind === '朝練' ? 1 : 0) + '">' + esc(s.kind) + '</span> <span class="num">' + esc(aTime(s)) + '</span>' +
   (s.place ? ' <span class="apl">' + esc(s.place) + '</span>' : '') + (s.name ? ' <span class="apl">（' + esc(s.name) + '）</span>' : '') +
@@ -2757,6 +2764,7 @@ function renderAtt() {
   $('#aModeSeg').innerHTML = modes.map(([k, l]) => '<button type="button" data-amode="' + k + '" aria-pressed="' + (k === aMode) + '">' + l + '</button>').join('');
   $('#aMonthBar').hidden = aMode === 'day';
   $('#aMTitle').textContent = ymLabel(aMonth);
+  $('#aKindSeg').innerHTML = [['正規練', '正規練'], ['朝練', '朝練'], ['mine', '自分の参加練習']].map(([k, l]) => '<button type="button" data-akind="' + k + '" aria-pressed="' + (k === aKindF) + '">' + l + '</button>').join('');
   if (aMode === 'ans') renderAttAns();
   if (aMode === 'cal') renderAttCal();
   if (aMode === 'day') renderAttDay();
@@ -2786,7 +2794,7 @@ function attBadge() {
   $('#tab-att').setAttribute('aria-label', '出欠' + (n ? '（まだ答えていない枠 ' + n + '件）' : ''));
 }
 function renderAttAns() {
-  const list = A.slots.filter((s) => ymOf(s.date) === aMonth);
+  const list = A.slots.filter((s) => ymOf(s.date) === aMonth && aShow(s));
   const r = A.rules;
   const dl = (() => { const d = new Date(Number(aMonth.slice(0, 4)), Number(aMonth.slice(5, 7)) - 2, r.deadlineDay, 12); return (d.getMonth() + 1) + '/' + d.getDate(); })();
   let html = A.me.teacher
@@ -2797,9 +2805,9 @@ function renderAttAns() {
     return;
   }
   const fillable = aFillable(list);
-  if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの ' + fillable.length + '件をまとめて「出席」にする' + (fillable.some((s) => s.kind === '朝練') ? '（朝練は「参加できる」）' : '') + '</button></p><p class="lead">休む日だけ、あとで直してから下の「送る」を押してください。</p>';
+  if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの ' + fillable.length + '件をまとめて「出席」にする' + (fillable.some((s) => s.kind === '朝練') ? '（朝練は「行ける」）' : '') + '</button></p><p class="lead">休む日だけ、あとで直してから下の「送る」を押してください。</p>';
   const tanFill = A.me.teacher ? [] : aTanFillable(list);
-  if (tanFill.length) html += '<p><button type="button" class="iconbtn" id="aTanAll">担任の欄 ' + tanFill.length + '件をまとめて「できる」にする</button></p><p class="lead">あなたは' + esc(tanFill.map((s) => s.name).filter((v, i, a) => a.indexOf(v) === i).join('・')) + 'の担任の候補です。できない日だけ「できない」に直してください。</p>';
+  if (tanFill.length) html += '<p><button type="button" class="iconbtn" id="aTanAll">担任の欄 ' + tanFill.length + '件をまとめて「可」にする</button></p><p class="lead">あなたは' + esc(tanFill.map((s) => s.name).filter((v, i, a) => a.indexOf(v) === i).join('・')) + 'の担任の候補です。希望の日は「希望」、無理な日は「不可」などに直してください。</p>';
   const todo = A.me.teacher ? 0 : list.filter((s) => !aDraft[s.id] && aTodo(s, A.me.name, aMine(s.id))).length;
   if (todo) html += '<p class="atodo">まだ答えていない枠：<b>' + todo + '件</b></p>';
   html += '<div class="acards">' + list.map((s) => (A.me.teacher ? aCardT(s) : aCard(s))).join('') + '</div>';
@@ -2843,14 +2851,14 @@ function aCard(s) {
   if (a && a.roll) h += '<div class="anow">点呼：' + esc(a.roll) + '</div>';
   if (!closed && !tanOnly) {
     h += '<div class="aopts" role="group" aria-label="答え">' + opts.map((o) => '<button type="button" data-ans="' + esc(o) + '" aria-pressed="' + (v.ans === o) + '" class="' + (AOK.includes(o) ? 'okb' : 'ngb') + '">' + esc(o) + '</button>').join('') + '</div>';
-    if (v.ans && !AOK.includes(v.ans)) {
+    if (v.ans && !AOK.includes(v.ans) && !(s.kind === '朝練' && v.ans === '行けない')) {
       h += '<div class="aform">';
       if (v.ans === '遅刻' || v.ans === '早退') h += '<label>' + (v.ans === '遅刻' ? '来られる時刻' : '出る時刻') + '<input type="time" data-atime value="' + esc(v.time || '') + '"></label>';
-      h += '<label class="grow">理由（必須）<input type="text" data-areason maxlength="200" value="' + esc(v.reason || '') + '" placeholder="例：授業（実験）"></label></div>';
+      if (s.kind !== '朝練') h += '<label class="grow">理由（必須）<input type="text" data-areason maxlength="200" value="' + esc(v.reason || '') + '" placeholder="例：授業（実験）"></label></div>';
     }
   }
   if (!closed && cand) {
-    h += '<div class="atan">担任：' + ['できる', 'できない'].map((o) => '<button type="button" data-tan="' + o + '" aria-pressed="' + (v.tannin === o) + '">' + o + '</button>').join('') + '</div>';
+    h += '<div class="atan">担任：' + ['希望', '可', '遅刻', '不可'].map((o) => '<button type="button" data-tan="' + o + '" aria-pressed="' + (v.tannin === o) + '">' + o + '</button>').join('') + '</div>';
   }
   if (aErr[s.id]) h += '<p class="msg">' + esc(aErr[s.id]) + '</p>';
   return h + '</div>';
@@ -2905,13 +2913,13 @@ function renderAttCal() {
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0, 12);
   const weeks = Math.ceil((diff(start, last) + 1) / 7);
   const byDay = {};
-  A.slots.forEach((s) => { (byDay[s.date] = byDay[s.date] || []).push(s); });
+  A.slots.filter(aShow).forEach((s) => { (byDay[s.date] = byDay[s.date] || []).push(s); });
   const mark = (s) => {
     if (A.me.teacher) { const t = aTMine(s.id); return t ? (t.ans === '来られる' ? '○' : t.ans === '未定' ? '△' : '×') : ''; }
     const a = aMine(s.id);
     const tan = (s.tl || []).includes(A.me.name) ? '担' : '';
     if (!a || !a.ans) return (aMiss(s, A.me.name, a) ? '？' : '') + tan;
-    return ({ 出席: '○', 参加できる: '○', 遅刻: '遅', 早退: '早', 欠席: '×', 参加できない: '×' }[a.ans] || '') + tan;
+    return ({ 出席: '○', 行ける: '○', 遅刻: '遅', 早退: '早', 欠席: '×', 行けない: '×' }[a.ans] || '') + tan;
   };
   if (window.matchMedia('(max-width: 640px)').matches) {  // スマホ：日付ごとの一覧
     const days = Object.keys(byDay).filter((k) => ymOf(k) === aMonth).sort();
@@ -2939,9 +2947,9 @@ function renderAttCal() {
 /* 前日・点呼 */
 const aAttsOf = (id) => A.atts.filter((a) => a.slot === id);
 function aExpected(s) {
-  // 正規練：部員みんな。朝練：決まった競技の人のうち「参加できる」と答えた人（競技が決まっていなければ「参加できる」の人）
+  // 正規練：部員みんな。朝練：決まった競技の人のうち行ける・遅刻・早退と答えた人（競技が決まっていなければその全員）
   if (s.kind === '正規練') return A.students.filter((m) => aNeed(s, m.name));
-  const yes = new Set(aAttsOf(s.id).filter((a) => a.ans === '参加できる').map((a) => a.name));
+  const yes = new Set(aAttsOf(s.id).filter((a) => ['行ける', '遅刻', '早退'].includes(a.ans)).map((a) => a.name));
   const inSp = (n) => !s.sports.length || s.sports.some((x) => (A.sportMembers[x] || []).includes(n));
   return A.students.filter((m) => yes.has(m.name) && inSp(m.name));
 }
@@ -2957,7 +2965,7 @@ function aSummaryText(s) {
   if (s.kind === '正規練') {
     ['遅刻', '早退', '欠席'].forEach((k) => {
       const l = at.filter((a) => a.ans === k).sort(sortG);
-      t += '■' + k + '（' + l.length + '人）\n' + (l.length ? l.map((a) => '・' + gradeName(g[a.name]) + ' ' + a.name + (a.time ? ' ' + a.time : '') + '：' + (a.reason || '')).join('\n') : '・なし') + '\n';
+      t += '■' + k + '（' + l.length + '人）\n' + (l.length ? l.map((a) => '・' + gradeName(g[a.name]) + ' ' + a.name + (a.time ? ' ' + a.time : '')).join('\n') : '・なし') + '\n';
     });
     const reqs = at.filter((a) => a.req);
     if (reqs.length) t += '■変更申請中（' + reqs.length + '人）\n' + reqs.map((a) => '・' + a.name + '：' + ansText(a) + ' → ' + ansText(a.req)).join('\n') + '\n';
@@ -2971,7 +2979,7 @@ function aSummaryText(s) {
         t += '■' + x + '（' + l.length + '人）\n・' + (l.length ? l.map((m) => m.name).join('、') : 'なし') + '\n';
       });
     } else {
-      t += '■参加できる人（' + exp.length + '人）※まだ競技が決まっていません\n・' + (exp.length ? exp.map((m) => m.name).join('、') : 'なし') + '\n';
+      t += '■行ける人（' + exp.length + '人）※まだ競技が決まっていません\n・' + (exp.length ? exp.map((m) => m.name).join('、') : 'なし') + '\n';
     }
   }
   return t.trim();
@@ -2980,7 +2988,7 @@ function aRollLabel(s, m) {
   const a = aAttsOf(s.id).find((x) => x.name === m.name) || {};
   const r = a.roll || '';
   let note = '';
-  if (r === '来ていない') note = a.ans === '欠席' || a.ans === '参加できない' ? '欠席（連絡あり）' : '無断欠席';
+  if (r === '来ていない') note = a.ans === '欠席' || a.ans === '行けない' ? '欠席（連絡あり）' : '無断欠席';
   else if (r === '遅れて来た') note = a.ans === '遅刻' ? '遅刻（連絡あり）' : '無断遅刻';
   else if (a.ans && !AOK.includes(a.ans)) note = '連絡：' + a.ans + (a.time ? ' ' + a.time : '');
   return { r, note, bad: note.startsWith('無断') };
@@ -3102,10 +3110,10 @@ function renderAttAdmin() {
   const mySports = A.me.core ? A.sports : A.me.leaderOf;
   if (mySports.length) {
     const ms = list.filter((s) => s.kind === '朝練');
-    h += '<div class="lgroup"><h3>朝練の日程（どの枠でどの競技がやるか）</h3><p class="lead">数字は「その競技の人のうち参加できると答えた人数／競技の人数」。押すとその日にやる・やらないが切りかわり、みんなのカレンダーに出ます。</p>';
+    h += '<div class="lgroup"><h3>朝練の日程（どの枠でどの競技がやるか）</h3><p class="lead">数字は「その競技の人のうち行ける・遅刻・早退と答えた人数／競技の人数」。押すとその日にやる・やらないが切りかわり、みんなのカレンダーに出ます。</p>';
     h += ms.length ? '<div class="scroll"><table class="atbl"><thead><tr><th>枠</th>' + mySports.map((x) => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>' + ms.map((s) => '<tr><th>' + esc(md(s.date) + ' ' + s.start) + '</th>' + mySports.map((x) => {
       const mem = A.sportMembers[x] || [];
-      const yes = mem.filter((n) => A.atts.some((a) => a.slot === s.id && a.name === n && a.ans === '参加できる'));
+      const yes = mem.filter((n) => A.atts.some((a) => a.slot === s.id && a.name === n && ['行ける', '遅刻', '早退'].includes(a.ans)));
       const on = s.sports.includes(x);
       return '<td><button type="button" class="asel' + (on ? ' on' : '') + '" data-sp="' + esc(x) + '" data-s="' + esc(s.id) + '" title="' + esc(yes.join('、')) + '">' + (on ? '✓ ' : '') + yes.length + '/' + mem.length + '</button></td>';
     }).join('') + '</tr>').join('') + '</tbody></table></div>' : '<div class="empty">この月の朝練の枠はまだありません</div>';
@@ -3144,7 +3152,7 @@ function aTanninAdmin(list) {
   if (!ts.length) return h + '<div class="empty">この月には担任のいる稽古がありません（担任のいる稽古は『設定』の「担任のルール」）</div></div>';
   h += '<p class="lead">①枠ごとに学年別の担任の数を入れて「保存」→ ②締め切り（26日）のあと「担任を組む」：「担任できる」と答え、欠席でない人から、その月の回数が少ない順に選びます → ③男女の偏りなどは名前を直して「保存」。決まった担任はみんなの出欠のカレンダーと前日の一覧に出て、前日にSlackへ知らせます（『設定』にSlackのURLがあるとき）。</p><div class="rows">';
   h += ts.map((s) => {
-    const can = A.atts.filter((a) => a.slot === s.id && a.tannin === 'できる' && a.ans !== '欠席');
+    const can = A.atts.filter((a) => a.slot === s.id && TAN_OK.includes(a.tannin) && a.ans !== '欠席');
     const byG = (g) => can.filter((a) => gradeAt(a.name, s) === g).length;
     return '<div class="arow atrow" data-tslot="' + esc(s.id) + '"><span class="grow">' + aHead(s) + '<br><small>担任：' +
       s.tg.slice().reverse().map((g) => esc(gradeName(g)) + ' <input type="number" min="0" max="20" inputmode="numeric" class="atn" data-tg="' + g + '" value="' + (s.tn[g] || '') + '" aria-label="' + esc(gradeName(g)) + 'の担任の数"> 人（できる ' + byG(g) + '人）').join('　') + '</small><br>' +
@@ -3216,7 +3224,7 @@ $('#v-att').addEventListener('click', async (e) => {
   const tb = t.closest('[data-tan]');
   if (tb && card) { aSetDraft(card.dataset.slot, { tannin: tb.dataset.tan }); renderAtt(); return; }
   if (t.id === 'aFillAll') {
-    aFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { ans: s.kind === '朝練' ? '参加できる' : '出席' }));
+    aFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { ans: s.kind === '朝練' ? '行ける' : '出席' }));
     renderAtt(); toast('休む日だけ直して、下の「送る」を押すと決まります'); return;
   }
   const chip = t.closest('[data-aslot]');
@@ -3244,8 +3252,8 @@ $('#v-att').addEventListener('click', async (e) => {
     const s = A.slots.find((x) => x.id === aDay);
     const left = aExpected(s).filter((m) => !aRollLabel(s, m).r);
     const ansOf = (m) => (aAttsOf(s.id).find((a) => a.name === m.name) || {}).ans;
-    const no = left.filter((m) => ['欠席', '参加できない'].includes(ansOf(m))).map((m) => m.name);
-    const yes = left.filter((m) => !['欠席', '参加できない', '遅刻'].includes(ansOf(m))).map((m) => m.name);
+    const no = left.filter((m) => ['欠席', '行けない'].includes(ansOf(m))).map((m) => m.name);
+    const yes = left.filter((m) => !['欠席', '行けない', '遅刻'].includes(ansOf(m))).map((m) => m.name);
     if (yes.length) aRoll(yes, '来た');
     if (no.length) aRoll(no, '来ていない');
     toast('来た ' + yes.length + '人・来ていない（欠席の連絡あり）' + no.length + '人にしました。ちがう人だけ押して直してください');
@@ -3258,7 +3266,7 @@ $('#v-att').addEventListener('click', async (e) => {
     return;
   }
   if (t.id === 'aTanAll') {
-    aTanFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { tannin: 'できる' }));
+    aTanFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { tannin: '可' }));
     renderAtt(); toast('できない日だけ直して、下の「送る」を押すと決まります'); return;
   }
   if (t.dataset.tsave) {
@@ -3335,6 +3343,7 @@ $('#v-att').addEventListener('change', async (e) => {
     renderAtt();
   }
 });
+$('#aKindSeg').onclick = (e) => { const b = e.target.closest('[data-akind]'); if (!b) return; aKindF = b.dataset.akind; store.set('akind', aKindF); renderAtt(); };
 $('#aPrev').onclick = () => { aMonth = ymAdd(aMonth, -1); aMonthAuto = false; renderAtt(); };
 $('#aNext').onclick = () => { aMonth = ymAdd(aMonth, 1); aMonthAuto = false; renderAtt(); };
 $('#aSend').onclick = aSend;
@@ -3514,8 +3523,8 @@ const demo = (() => {
     const inSp = Object.values(aSport).some((l) => l.includes(m.name));
     if (s.kind === '朝練' && !inSp) return;
     const k = (i * 7 + j * 3) % 11;
-    const ans = s.kind === '朝練' ? (k < 7 ? '参加できる' : '参加できない') : k < 7 ? '出席' : k === 7 ? '遅刻' : k === 8 ? '早退' : '欠席';
-    aAtts.push({ slot: s.id, name: m.name, ans, reason: ['出席', '参加できる'].includes(ans) ? '' : reasons[(i + j) % 5], time: ans === '遅刻' ? '19:00' : ans === '早退' ? '20:00' : '', tannin: m.grade >= 2 && s.kind === '正規練' ? (k % 2 ? 'できる' : 'できない') : '', via: '事前', req: null, judge: '', judgeBy: '', roll: s.date < ks(T) ? (ans === '欠席' ? '来ていない' : '来た') : '', rollBy: '', updated: Date.now() });
+    const ans = s.kind === '朝練' ? (k < 7 ? '行ける' : '行けない') : k < 7 ? '出席' : k === 7 ? '遅刻' : k === 8 ? '早退' : '欠席';
+    aAtts.push({ slot: s.id, name: m.name, ans, reason: ['出席', '行ける'].includes(ans) || s.kind === '朝練' ? '' : reasons[(i + j) % 5], time: ans === '遅刻' ? '19:00' : ans === '早退' ? '20:00' : '', tannin: m.grade >= 2 && s.kind === '正規練' ? ['希望', '可', '遅刻', '不可'][k % 4] : '', via: '事前', req: null, judge: '', judgeBy: '', roll: s.date < ks(T) ? (ans === '欠席' ? '来ていない' : '来た') : '', rollBy: '', updated: Date.now() });
   }));
   { const a = aAtts.find((x) => x.name === '北村' && x.ans === '出席' && x.slot > aSlots.find((s) => s.date > ks(T)).id); if (a) a.req = { ans: '欠席', reason: '大学の試験', time: '', tannin: '', at: Date.now() }; }
   const aTeach = [{ slot: aSlots[8].id, name: '森先生', ans: '来られる', memo: '19時ごろから' }];
@@ -3531,7 +3540,7 @@ const demo = (() => {
     makeTannin(ym, redo) {
       const cnt = {}; const ls = aSlots.filter((x) => x.date.slice(0, 7) === ym && x.tg.length);
       const made = ls.filter((x) => redo || !x.tl.length);
-      made.forEach((x) => { x.tl = []; Object.keys(x.tn).forEach((g) => { aStu.filter((m) => m.grade === Number(g) && aAtts.some((a) => a.slot === x.id && a.name === m.name && a.tannin === 'できる')).sort((a, b) => (cnt[a.name] || 0) - (cnt[b.name] || 0)).slice(0, x.tn[g]).forEach((m) => { x.tl.push(m.name); cnt[m.name] = (cnt[m.name] || 0) + 1; }); }); });
+      made.forEach((x) => { x.tl = []; Object.keys(x.tn).forEach((g) => { aStu.filter((m) => m.grade === Number(g) && aAtts.some((a) => a.slot === x.id && a.name === m.name && TAN_OK.includes(a.tannin))).sort((a, b) => (cnt[a.name] || 0) - (cnt[b.name] || 0)).slice(0, x.tn[g]).forEach((m) => { x.tl.push(m.name); cnt[m.name] = (cnt[m.name] || 0) + 1; }); }); });
       return { slots: ls, short: [], made: made.length };
     },
     attData() {
@@ -3540,7 +3549,7 @@ const demo = (() => {
       return {
         me: { name: aMe, teacher: asTeacher, grade: (aStu.find((m) => m.name === aMe) || {}).grade || 0, ki: (aStu.find((m) => m.name === aMe) || {}).ki || 0, dept: asStudent ? '' : '主将局', core, gaimu: core, roll: core || leaderOf.length > 0, rollAll: core, leaderOf },
         now: Date.now(), today: ks(T), nowMin: 720, rules: { deadlineDay: 26, slotDueDay: 24, todayBefore: 0 },
-        kinds: ['正規練', '朝練'], answers: { 正規練: ['出席', '遅刻', '早退', '欠席'], 朝練: ['参加できる', '参加できない'] }, tAnswers: ['来られる', '来られない', '未定'],
+        kinds: ['正規練', '朝練'], answers: { 正規練: ['出席', '遅刻', '早退', '欠席'], 朝練: ['行ける', '遅刻', '早退', '行けない'] }, tAnswers: ['来られる', '来られない', '未定'],
         sports: Object.keys(aSport), grades: ['', '学壱', '学弐', '学参', '学肆', '学伍', '学陸'],
         slots: aSlots, atts: asTeacher ? [] : aAtts, students: asTeacher ? [] : aStu,
         sportMembers: aSport, leaders: aLead, teacherAtts: asTeacher ? aTeach : core ? aTeach : [],
@@ -3551,11 +3560,11 @@ const demo = (() => {
       items.forEach((it) => {
         const s = aFind(it.slot);
         if (!it.ans) { errors.push({ slot: s.id, msg: '答えを選んでください' }); return; }
-        if (!['出席', '参加できる'].includes(it.ans) && !String(it.reason || '').trim()) { errors.push({ slot: s.id, msg: '理由を書いてください' }); return; }
+        if (!['出席', '行ける'].includes(it.ans) && s.kind !== '朝練' && !String(it.reason || '').trim()) { errors.push({ slot: s.id, msg: '理由を書いてください' }); return; }
         if ((it.ans === '遅刻' || it.ans === '早退') && !it.time) { errors.push({ slot: s.id, msg: (it.ans === '遅刻' ? '来られる' : '出る') + '時刻を「18:30」の形で入れてください' }); return; }
         let a = aAtts.find((x) => x.slot === s.id && x.name === aMe);
         if (!a) { a = { slot: s.id, name: aMe, ans: '', reason: '', time: '', tannin: '', via: '', req: null, judge: '', judgeBy: '', roll: '', rollBy: '' }; aAtts.push(a); }
-        const v = { ans: it.ans, reason: ['出席', '参加できる'].includes(it.ans) ? '' : it.reason, time: it.ans === '遅刻' || it.ans === '早退' ? it.time : '', tannin: it.tannin || '' };
+        const v = { ans: it.ans, reason: ['出席', '行ける'].includes(it.ans) || s.kind === '朝練' ? '' : it.reason, time: it.ans === '遅刻' || it.ans === '早退' ? it.time : '', tannin: it.tannin || '' };
         if (s.phase === 'change' && a.ans) { a.req = Object.assign({ at: Date.now() }, v); a.judge = '待ち'; } else { Object.assign(a, v); a.via = s.phase === 'today' ? '当日連絡' : '事前'; a.req = null; }
         saved.push(a);
       });
