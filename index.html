@@ -337,6 +337,9 @@ dialog::backdrop { background: rgba(10, 15, 30, .45); }
 .dlg header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px 8px; }
 .dlg header h2 { margin: 0; font-size: 17px; }
 .dlg header h2:focus { outline: none; }
+.ideab { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 10px; font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; min-height: 30px; }
+.ideab:hover { color: var(--ink); }
+.ideanote { color: var(--muted); font-size: 13px; margin: 0; }
 .x { border: 0; background: transparent; font-size: 22px; line-height: 1; padding: 4px 8px; color: var(--muted); }
 .fbody { padding: 4px 18px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .fbody label, .fbody legend { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 500; }
@@ -608,6 +611,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       </nav>
       <div class="bmenu" id="boardMenu" role="group" aria-label="どのタスクを見るか" hidden></div>
       <span id="who">読み込み中…</span>
+      <button type="button" class="ideab" id="ideaBtn" aria-haspopup="dialog">💬 要望</button>
     </div>
     <nav class="tabs" id="taskTabs" role="tablist" aria-label="表示">
       <button role="tab" id="tab-mine" data-view="mine" aria-selected="false">わたし</button>
@@ -781,6 +785,24 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
     </div>
     <footer><button type="button" class="btn" id="delCancel">やめる</button><button type="button" class="btn danger solid" id="delOk">削除する</button></footer>
   </div>
+</dialog>
+
+<!-- 要望・改善案：台帳の『要望』シートにたまる -->
+<dialog id="ideaDlg" aria-labelledby="ideaTitle">
+  <form class="dlg" id="ideaForm" novalidate>
+    <header><h2 id="ideaTitle" tabindex="-1">要望・改善案を送る</h2><button type="button" class="x" id="ideaClose" aria-label="閉じる">×</button></header>
+    <div class="fbody">
+      <p class="ideanote">使いにくいところ、こうしてほしいこと、アプリに新しく入れてほしいこと（タスク・目標・出欠のほかでも）を気軽に書いてください。主将局と仕組みの係が読みます。</p>
+      <div><label for="ideaKind">どんな話ですか</label><select id="ideaKind">
+        <option>使いにくい・こまった</option><option>こうしてほしい</option><option>新しく入れてほしい</option><option>その他</option></select></div>
+      <div><label for="ideaWhere">どこの話ですか</label><select id="ideaWhere">
+        <option>タスク</option><option>目標</option><option>出欠</option><option selected>アプリ全体</option><option>アプリ以外（部の運営など）</option></select></div>
+      <div><label for="ideaText">内容</label><textarea id="ideaText" rows="5" maxlength="1000" placeholder="例：出欠の「送る」ボタンが下にあって気づきにくい／部費の支払いもこのアプリで確認したい"></textarea></div>
+      <label class="chk"><input type="checkbox" id="ideaAnon"> 名前を出さずに送る</label>
+      <p class="msg" id="ideaMsg" role="alert"></p>
+    </div>
+    <footer><button type="button" class="btn" id="ideaCancel">やめる</button><button type="submit" class="btn primary" id="ideaSend">送る</button></footer>
+  </form>
 </dialog>
 
 <dialog id="dayDlg" aria-labelledby="dayTitle">
@@ -2680,6 +2702,34 @@ $('#gWho').onchange = (e) => { gWho = e.target.value || null; gFocus = ''; rende
 $('#gYear').onchange = (e) => { gFocus = ''; loadGoals(Number(e.target.value)); };
 $('#gForm').onsubmit = gSubmit;
 $('#gClose').onclick = $('#gCancel').onclick = () => $('#gDlg').close();
+
+// 要望・改善案：どのタブからでも送れる（指導者・タスクなしの人も）
+$('#ideaBtn').onclick = () => {
+  $('#ideaMsg').textContent = '';
+  $('#ideaSend').disabled = false;
+  // 今見ているタブを「どこ」の最初の選択に
+  $('#ideaWhere').value = view === 'goal' ? '目標' : view === 'att' ? '出欠' : TASK_VIEWS.includes(view) && !(D && (D.me.teacher || D.me.noTasks)) ? 'タスク' : 'アプリ全体';
+  $('#ideaDlg').showModal();
+  $('#ideaText').focus();
+};
+$('#ideaClose').onclick = $('#ideaCancel').onclick = () => $('#ideaDlg').close();
+$('#ideaForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('#ideaText').value.trim();
+  if (!text) { $('#ideaMsg').textContent = '内容を書いてください'; $('#ideaText').focus(); return; }
+  $('#ideaSend').disabled = true;
+  $('#ideaMsg').textContent = '送っています…';
+  try {
+    await api('sendIdea', { kind: $('#ideaKind').value, where: $('#ideaWhere').value, text, anon: $('#ideaAnon').checked });
+    $('#ideaText').value = '';
+    $('#ideaAnon').checked = false;
+    $('#ideaDlg').close();
+    toast('送りました。ありがとうございます！');
+  } catch (err) {
+    $('#ideaMsg').textContent = errMsg(err);
+    $('#ideaSend').disabled = false;
+  }
+};
 $('#gDel').onclick = gDelete;
 $('#gEv').oninput = () => gAskUpdate('時期');
 $('#gEvChips').onclick = (e) => { const b = e.target.closest('[data-gev]'); if (b) { $('#gEv').value = b.dataset.gev; gAskUpdate('時期'); $('#gText').focus(); } };
@@ -3624,6 +3674,7 @@ const demo = (() => {
     confirmSlots(ids, ok) { ids.forEach((id) => { aFind(id).ok = ok; }); return { done: ids }; },
     deleteSlot(id) { aSlots.splice(aSlots.indexOf(aFind(id)), 1); return { deleted: id }; },
     setSlotSports(id, sp, on) { const s = aFind(id); s.sports = s.sports.filter((x) => x !== sp).concat(on ? [sp] : []); return { slot: s }; },
+    sendIdea(item) { if (!String((item || {}).text || '').trim()) throw new Error('内容を書いてください'); return { ok: true }; },
     addSport(name) { if (aSport[name]) throw new Error('「' + name + '」はもうあります'); aSport[name] = []; return { sports: Object.keys(aSport), sportMembers: aSport }; },
     setSportMember(sp, name, on) { aSport[sp] = aSport[sp].filter((x) => x !== name).concat(on ? [name] : []); return { sportMembers: aSport }; },
     saveRoll(id, names, value) {
