@@ -1730,7 +1730,8 @@ function openEdit(id) {
   const t = allTasks().find((x) => x.id === id);
   if (!t) return;
   editing = t;
-  $('#dlgTitle').textContent = t.past ? t.past + 'のタスク（見るだけ）' : t.draft ? '来年の下書きのタスクを直す' : 'タスクを直す';
+  // 直せないタスク（ほかの局・チームの外）は、上で「メモだけ」とわかるように
+  $('#dlgTitle').textContent = t.past ? t.past + 'のタスク（見るだけ）' : !canEdit(t) ? 'タスクを見る（メモは書けます）' : t.draft ? '来年の下書きのタスクを直す' : 'タスクを直す';
   $('#fYearly').checked = isYearly(t.kind);
   $('#fTask').value = t.task;
   $('#fDue').value = t.due;
