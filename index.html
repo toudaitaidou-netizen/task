@@ -88,7 +88,7 @@ button { cursor: pointer; }
 .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .brand b { font-family: var(--font-mark); font-size: 19px; letter-spacing: .04em; }
 .brand > span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* ボードの切り替え（部活タスク／新歓首脳など）。チームに入っている人にだけ出る */
+/* ボードの切り替え（部活タスク／新歓首脳など）。チームのタスクは部員みんなが見られる */
 .boards { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; flex: none; }
 .boards button { border: 0; background: var(--surface); padding: 6px 12px; font-family: var(--font-mark); font-size: 16px; font-weight: 700; color: var(--muted); letter-spacing: .03em; min-height: 36px; }
 .boards button + button { border-left: 1px solid var(--line); }
@@ -895,8 +895,10 @@ let editing = null;    // 直しているタスク（追加のときは null）
 let which = 'live';    // live＝今の台帳／draft＝来年の下書き（11月〜納会のあいだだけ出る）
 // ボード：club＝部活タスク（部局・個人）／チームの名前（新歓首脳など）＝そのチームのタスクだけ
 let board = store.get('board', 'club');
-const myTeams = () => (D && D.me.teams) || [];
-const isTeamD = (d) => myTeams().includes(d);
+const myTeams = () => (D && D.me.teams) || [];                     // 自分が入っているチーム（直す・足すのはここだけ）
+const allTeams = () => (D && D.teams) || myTeams();                 // チームのタスクは部員みんなに見える（見るのは全部のチーム）
+const isTeamD = (d) => allTeams().includes(d);
+const inMyTeam = (d) => myTeams().includes(d);
 const inBoard = (t) => (board === 'club' ? !isTeamD(t.dept) : t.dept === board);
 const boardMembers = () => (board === 'club' ? D.members : D.members.filter((m) => (m.teams || []).includes(board)));
 // チームのボードの見せ方：「新歓首脳」→「新歓タスク」
@@ -1001,7 +1003,7 @@ function useData(data) {
   $('#who').textContent = D.me.teacher ? D.me.name + '（指導者）' : D.me.noTasks ? D.me.name + ' さん' : D.me.name + ' さん（' + (D.me.dept || '部局なし') + '）';
   document.body.classList.toggle('teacher', !!D.me.teacher);
   document.body.classList.toggle('lim', !!(D.me.teacher || D.me.noTasks));
-  if (board !== 'club' && !myTeams().includes(board)) board = 'club';
+  if (board !== 'club' && !allTeams().includes(board)) board = 'club';
   fillBoards();
   if (!A && !aLoading) loadAtt();  // 出欠の「まだ答えていない」の数を、上の「出欠」に出すため
   fillScope();
@@ -1055,9 +1057,9 @@ function fillScope() {
   $('#fScope').innerHTML = opts.map((o) => '<option value="' + esc(o[0]) + '"' + (o[0] === scope ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
   $('#fRange').value = range;
 }
-// 上の「部活タスク」：チームに入っている人は押すと、部活タスク／新歓タスクなどを選べる
+// 上の「部活タスク」：押すと、部活タスク／新歓タスクなどを選べる（チームのタスクはみんなが見られる）
 function fillBoards() {
-  const list = myTeams();
+  const list = allTeams();
   $('#taskName').textContent = boardName();
   $('#taskCaret').hidden = !list.length;
   // 見ていないほうのボードに、自分の「遅れ・3日以内」があれば件数を出す（切り替え忘れで見落とさないように）
@@ -1178,7 +1180,7 @@ const rowsHtml = (list, ord) => '<div class="rows">' + list.map((t, i) => rowHtm
 /* ---------- 描く ---------- */
 function render() {
   if (!D) return;
-  if (myTeams().length && $('#boardMenu').hidden) fillBoards();  // 件数の印を今の中身に合わせる
+  if (allTeams().length && $('#boardMenu').hidden) fillBoards();  // 件数の印を今の中身に合わせる
   const VIEWS = ['mine', 'cal', 'load', 'meet', 'par', 'goal', 'att'];
   if (!VIEWS.includes(view)) view = 'mine';
   if ((D.me.teacher || D.me.noTasks) && view !== 'goal') view = 'att';  // 指導者・タスクなしの部員は出欠と目標だけ
@@ -1199,7 +1201,7 @@ function render() {
   // 目標のタブ：タスクの絞り込み・探す・＋追加は使わない
   $('#fRange').hidden = goal;
   document.querySelector('.qbox').hidden = goal;
-  $('#fab').hidden = goal || !!D.me.teacher || !!D.me.noTasks;
+  $('#fab').hidden = goal || !!D.me.teacher || !!D.me.noTasks || (board !== 'club' && !inMyTeam(board));  // ほかのチームのボードは見るだけ
   // 来年の下書き：ある間だけ切り替えを出す。会議はいつも今年
   $('#whichSeg').hidden = !D.draft.length || view === 'meet' || goal;
   $('#wLive').setAttribute('aria-pressed', String(which === 'live'));
@@ -1490,7 +1492,7 @@ function parGroupHtml(g, list, note, pkey) {
     '<span class="pmeta"><span><span class="pbar" aria-hidden="true"><i style="width:' + pct + '%"></i></span></span>' +
     '<span>子 ' + g.done + '/' + g.valid.length + ' 済</span><span>' + rel(p) + '</span><span>' + esc(placeText(p) || p.dept) + '・' + esc(p.owner || '担当なし') + '</span>' +
     (g.late.length ? '<span class="late">遅れ ' + g.late.length + '</span>' : '') + (g.noOwn.length ? '<span class="late">担当なし ' + g.noOwn.length + '</span>' : '') + '</span></button>' +
-    '<button type="button" class="padd" data-addkid="' + esc(p.id) + '" aria-label="' + esc(p.task) + ' に子タスクを足す">＋ 子</button></div>' +
+    (canEdit(p) ? '<button type="button" class="padd" data-addkid="' + esc(p.id) + '" aria-label="' + esc(p.task) + ' に子タスクを足す">＋ 子</button>' : '') + '</div>' +
     '<div class="pbody" id="' + bid + '"' + (open ? '' : ' hidden') + '>' +
     (list.length ? '<div class="rows">' + list.map((k) => rowHtml(k, null, true)).join('') + '</div>' : '<div class="empty">' + esc(note.empty) + '</div>') +
     (note.text ? '<p class="phide">' + esc(note.text) + '</p>' : '') + '</div></div>';
@@ -1546,7 +1548,7 @@ function foldHtml(all, solo, grp, kid, o) {
 const foldOpen = {};  // 開け閉めしたものだけ覚える（最新にしても戻らないように）
 function renderPar() {
   const html = foldHtml(pool(), shown, (g) => [g.p].concat(g.kids).some(shown), rangeOk, {
-    pre: '', add: true,
+    pre: '', add: board === 'club' || inMyTeam(board),
     kidEmpty: '今の「出すタスク」で出る子はありません', kidHid: (n) => 'ほかに済・不要の子 ' + n + '件（上の「出すタスク」で出せます）',
   });
   $('#parLead').textContent = '部局 → カテゴリ（フォルダ）→ 親タスク → タスクの順にまとめています。上の「表示する範囲」「出すタスク」に合わせています。カテゴリは、タスクを足すときに作れます。';
@@ -1581,7 +1583,7 @@ function renderSearch() {
   const hits = pool().filter((t) => qHit(t, ws));
   const act = hits.filter((t) => !['済', '不要'].includes(t.status)).sort(byDue);
   const fin = hits.filter((t) => ['済', '不要'].includes(t.status)).sort((a, b) => (b.due || '').localeCompare(a.due || '') || cmp(a, b));
-  const where = (myTeams().length ? '「' + boardName() + '」' : '') + (which === 'draft' ? '来年の下書き' : '');
+  const where = (allTeams().length ? '「' + boardName() + '」' : '') + (which === 'draft' ? '来年の下書き' : '');
   $('#qLead').textContent = '「' + $('#q').value.trim() + '」で探しました：' + hits.length + '件' + (where ? '（' + where + 'の中）' : '') +
     '。タスク名・メモ・担当・カテゴリ・番号・親タスクの名前から探します。押すと直せます。元の画面に戻るには、検索の文字を消してください。';
   $('#qBody').innerHTML = !hits.length ? '<div class="empty">見つかりませんでした。言葉を短くするか、別の言い方で探してください。</div>' :
@@ -1768,7 +1770,7 @@ function openEdit(id) {
   ['#fTask', '#fDue', '#fYearly'].forEach((x) => { $(x).disabled = !ed; });
   if (!ed) { ['#fOwner', '#fUnit', '#fCat', '#fDept'].forEach((x) => { $(x).disabled = true; }); $('#fStatus').querySelectorAll('input').forEach((x) => { x.disabled = true; }); }
   $('#fSplit').hidden = $('#fSplit').hidden || !ed;
-  if (!ed) $('#fMsg').textContent = NO_EDIT;
+  if (!ed) $('#fMsg').textContent = isTeamD(t.dept) ? t.dept + 'のタスクを直せるのは' + t.dept + 'の人だけです。メモは書き足せます（保存すると残ります）。' : NO_EDIT;
   // 去年までの分：メモも書けない・保存ボタンを出さない
   $('#fMemo').disabled = !!t.past;
   $('#fSave').hidden = !!t.past;
@@ -1781,13 +1783,14 @@ function openEdit(id) {
 // それ以外の人は、見る・メモを書き足す・自分の局の担当なしを「自分がやる」だけ
 function canEdit(t) {
   if (t && t.past) return false;  // 去年までの分（『過去の台帳』）は見るだけ
-  if (!t || !D || D.me.core || t.dept === PERSONAL || isTeamD(t.dept)) return true;
+  if (t && isTeamD(t.dept)) return inMyTeam(t.dept);  // チームのタスク：チームの人だけ（ほかの人は見る・メモだけ）
+  if (!t || !D || D.me.core || t.dept === PERSONAL) return true;
   if (t.owner && (t.owner === D.me.name || (isGroup(t) && meInGroup(t)))) return true;
   return (D.me.lead || []).includes(t.dept);
 }
 const canClaim = (t) => !t.past && !t.owner && (canEdit(t) || (D.me.mine || []).includes(t.dept));
 // 足せる局：自分の局（『メンバー』の部局・所属の局）。主将局はどこでも
-const canAddDept = (d) => d === PERSONAL || isTeamD(d) || (D.me.core ? true : d !== '主将局' && ((D.me.mine || []).includes(d) || D.me.dept === d));
+const canAddDept = (d) => d === PERSONAL ? true : isTeamD(d) ? inMyTeam(d) : (D.me.core ? true : d !== '主将局' && ((D.me.mine || []).includes(d) || D.me.dept === d));
 const NO_EDIT = '期限・担当・状態を直せるのは、担当の人・その局の局長と副局長・主将局です。メモは書き足せます（保存すると残ります）。';
 
 // 消せるのは、足した本人と主務・主将だけ（サーバーでも同じ確認をする）
@@ -1839,6 +1842,8 @@ async function doDelete() {
 let addParent = null;  // 子タスクを足しているときの親（「＋ 子」から来たとき。部局・カテゴリ・親は決まっている）
 // preset：{unit, cat}（フォルダの「＋ ここに足す」から来たとき）
 function openAdd(due, parent, preset) {
+  // チームのボード（新歓タスクなど）に足せるのは、そのチームの人だけ（ほかの人は見る・メモだけ）
+  if (board !== 'club' && !inMyTeam(board)) { toast(teamLabel(board) + 'を足せるのは' + board + 'の人だけです'); return; }
   editing = null;
   addParent = parent || null;
   $('#dlgTitle').textContent = parent ? '「' + parent.task.slice(0, 20) + '」の子タスクを足す' : which === 'draft' ? '来年の下書きに足す' : 'タスクを足す';
@@ -2069,7 +2074,7 @@ document.addEventListener('change', (e) => {
 
 $('#tab-task').addEventListener('click', (e) => {
   e.stopPropagation();
-  if (!myTeams().length) { goTasks(); return; }
+  if (!allTeams().length) { goTasks(); return; }
   const open = $('#boardMenu').hidden;
   $('#boardMenu').hidden = !open;
   $('#tab-task').setAttribute('aria-expanded', String(open));
@@ -3627,7 +3632,7 @@ const demo = (() => {
   };
   return Object.assign(attApi, {
     oldTasks() { return { tasks: [{ id: 'T9001', dept: '外務', task: '去年の体育館予約（見本）', due: '2026-03-10', owner: '', status: '済', parent: '', kind: '毎年', to: '', memo: '', updated: 0, source: '', draft: false, order: 0, unit: '', cat: '', past: '2025年度' }] }; },
-    appData() { if (me.teacher || me.noTasks) return { me, today: ks(T), depts: [], statuses: [], members: [], tasks: [], draft: [], events: [], switchDate: '', teamUnits: {} }; return { me, today: ks(T), depts: ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', 'デジタル局', '個人', '新歓首脳'], statuses: ['要確認', '未着手', '進行中', '済', '不要'], members, tasks, draft, events, switchDate: dd(48), teamUnits }; },
+    appData() { if (me.teacher || me.noTasks) return { me, today: ks(T), depts: [], statuses: [], members: [], tasks: [], draft: [], events: [], switchDate: '', teamUnits: {} }; return { me, today: ks(T), depts: ['主将局', '内務', '経理', '企画', '外務', '医務', 'OBOG', '広報', '合宿', '常務', 'デジタル局', '個人', '新歓首脳'], statuses: ['要確認', '未着手', '進行中', '済', '不要'], members, tasks, draft, events, switchDate: dd(48), teamUnits, teams: ['新歓首脳'] }; },
     saveTask(id, change) {
       const t = tasks.concat(draft).find((x) => x.id === id);
       let note = '';
