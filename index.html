@@ -945,6 +945,7 @@ const isGroup = (t) => !!t.owner && t.owner === groupOf(t);
 // 自分がその「みんな」に入っているか（部は自分の部局、チームは『メンバー』J列のチームでの部局）
 function meInGroup(t) {
   if (!isTeamD(t.dept)) return D.me.dept === t.dept || (D.me.mine || []).includes(t.dept);
+  if (!inMyTeam(t.dept)) return false;  // チームのタスクはみんなに見えるが、「みんな」に入るのはチームの人だけ
   return !t.unit || t.unit === t.dept || (D.me.units || []).includes(t.unit);
 }
 // 自分のタスク：担当が自分か、自分が入っている「〇〇みんな」
@@ -2869,13 +2870,16 @@ function renderAttAns() {
   const dl = (() => { const d = new Date(Number(aMonth.slice(0, 4)), Number(aMonth.slice(5, 7)) - 2, r.deadlineDay, 12); return (d.getMonth() + 1) + '/' + d.getDate(); })();
   let html = A.me.teacher
     ? '<p class="lead">稽古に来ていただける日を選んでください（あとから何度でも直せます）。部員の回答とは別に記録されます。</p>'
-    : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。遅刻・早退・欠席は理由が必要です。締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は' + aTodayLimit() + '「当日連絡」できます。</p>';
+    : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。' +
+      // 朝練は理由がいらない（遅刻・早退は時刻だけ）。正規練は理由が必要
+      (aKindF === '朝練' ? '朝練は「行ける／遅刻／早退／行けない」で答えます。遅刻・早退は時刻だけ入れます（理由はいりません）。' : '遅刻・早退・欠席は理由が必要です。') +
+      '締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は' + aTodayLimit() + '「当日連絡」できます。</p>';
   if (!list.length) {
     $('#aBody').innerHTML = html + '<div class="empty">この月の枠はまだありません' + (A.me.gaimu ? '（「管理」から足せます）' : '') + '</div>';
     return;
   }
   const fillable = aFillable(list);
-  if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの ' + fillable.length + '件をまとめて「出席」にする' + (fillable.some((s) => s.kind === '朝練') ? '（朝練は「行ける」）' : '') + '</button></p><p class="lead">休む日だけ、あとで直してから下の「送る」を押してください。</p>';
+  if (!A.me.teacher && fillable.length) html += '<p><button type="button" class="iconbtn" id="aFillAll">まだの ' + fillable.length + '件をまとめて' + (fillable.every((s) => s.kind === '朝練') ? '「行ける」にする' : '「出席」にする' + (fillable.some((s) => s.kind === '朝練') ? '（朝練は「行ける」）' : '')) + '</button></p><p class="lead">休む日だけ、あとで直してから下の「送る」を押してください。</p>';
   const tanFill = A.me.teacher ? [] : aTanFillable(list);
   if (tanFill.length) html += '<p><button type="button" class="iconbtn" id="aTanAll">担任の欄 ' + tanFill.length + '件をまとめて「可」にする</button></p><p class="lead">あなたは' + esc(tanFill.map((s) => s.name).filter((v, i, a) => a.indexOf(v) === i).join('・')) + 'の担任の候補です。希望の日は「希望」、無理な日は「不可」などに直してください。</p>';
   const todo = A.me.teacher ? 0 : list.filter((s) => !aDraft[s.id] && aTodo(s, A.me.name, aMine(s.id))).length;
@@ -3300,7 +3304,8 @@ $('#v-att').addEventListener('click', async (e) => {
   const tb = t.closest('[data-tan]');
   if (tb && card) { aSetDraft(card.dataset.slot, { tannin: tb.dataset.tan }); renderAtt(); return; }
   if (t.id === 'aFillAll') {
-    aFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { ans: s.kind === '朝練' ? '行ける' : '出席' }));
+    // 見えている枠（今の「正規練／朝練／自分の参加練習」）だけ。ボタンの件数と同じにする
+    aFillable(A.slots.filter((s) => ymOf(s.date) === aMonth && aShow(s))).forEach((s) => aSetDraft(s.id, { ans: s.kind === '朝練' ? '行ける' : '出席' }));
     renderAtt(); toast('休む日だけ直して、下の「送る」を押すと決まります'); return;
   }
   const chip = t.closest('[data-aslot]');
@@ -3342,7 +3347,7 @@ $('#v-att').addEventListener('click', async (e) => {
     return;
   }
   if (t.id === 'aTanAll') {
-    aTanFillable(A.slots.filter((s) => ymOf(s.date) === aMonth)).forEach((s) => aSetDraft(s.id, { tannin: '可' }));
+    aTanFillable(A.slots.filter((s) => ymOf(s.date) === aMonth && aShow(s))).forEach((s) => aSetDraft(s.id, { tannin: '可' }));
     renderAtt(); toast('できない日だけ直して、下の「送る」を押すと決まります'); return;
   }
   if (t.dataset.tsave) {
