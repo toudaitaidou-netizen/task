@@ -2504,10 +2504,21 @@ let gGroup = store.get('gGroup', null);
 let gOne = store.get('gOne', false) === true;
 let gIdx = 0;
 let gMeetMonthSet = false;
+// 目標グループ（『メンバー』M列）。数字だけなら「グループ1」のように出す。並びは数字の順
+const gGroupName = (g) => (/^\d+$/.test(String(g)) ? 'グループ' + g : String(g || ''));
+const gGroupSort = (a, b) => (Number(a) || 1e9) - (Number(b) || 1e9) || String(a).localeCompare(String(b), 'ja');
+// 選べるグループ：主将局と指導者は全部、ほかの部員は自分のグループだけ（学生の希望 2026-12-10）
+function gMyGroups() {
+  const all = [...new Set(G.people.map((p) => p.group).filter(Boolean))].sort(gGroupSort);
+  if (G.me.core || G.me.teacher) return all;
+  const me = gPerson(G.me.name);
+  return me && me.group ? all.filter((g) => g === me.group) : [];
+}
+// [値, 表示, optgroupの見出し]
 function gGroups() {
-  const out = [['all', '全員']];
-  [...new Set(G.people.map((p) => p.group).filter(Boolean))].sort().forEach((g) => out.push(['g:' + g, g]));
-  [...new Set(G.people.map((p) => p.ki).filter(Boolean))].sort().forEach((k) => { const p = G.people.find((x) => x.ki === k); out.push(['k:' + k, k.replace(/期$/, '') + '期' + (p && p.grade ? '（' + gGradeName(p) + '）' : '')]); });
+  const out = [['all', '全員', '']];
+  gMyGroups().forEach((g) => out.push(['g:' + g, gGroupName(g), 'グループ']));
+  [...new Set(G.people.map((p) => p.ki).filter(Boolean))].sort().forEach((k) => { const p = G.people.find((x) => x.ki === k); out.push(['k:' + k, k.replace(/期$/, '') + '期' + (p && p.grade ? '（' + gGradeName(p) + '）' : ''), '期']); });
   return out;
 }
 function gGroupNow() {
@@ -2537,7 +2548,7 @@ function gMeetCard(p) {
   const yearG = gs.filter((g) => g.level === '年間').sort((a, b) => G_FIELDS.indexOf(a.field) - G_FIELDS.indexOf(b.field) || gSort(a, b));
   const now = gs.filter((g) => g.level === '月' && gMonthNo(g) === gMonth).sort(gSort);
   const next = gs.filter((g) => g.level === '月' && gMonthNo(g) === gMonth + 1).sort(gSort);
-  return '<article class="gpc"><h3>' + esc(p.name) + '<small>' + esc([p.ki ? p.ki.replace(/期$/, '') + '期' : '', gGradeName(p), p.group].filter(Boolean).join('・')) + '</small>' +
+  return '<article class="gpc"><h3>' + esc(p.name) + '<small>' + esc([p.ki ? p.ki.replace(/期$/, '') + '期' : '', gGradeName(p), gGroupName(p.group)].filter(Boolean).join('・')) + '</small>' +
     '<button type="button" class="gopen" data-gwho="' + esc(p.name) + '">木を見る</button></h3>' +
     (ideal ? '<p class="gideal1">理想：' + esc(ideal.body) + '</p>' : '') +
     '<h4>' + G.year + '年の目標</h4>' + list(yearG, false) +
@@ -2552,7 +2563,10 @@ function gMeetHtml() {
   }
   const ppl = gMeetPeople();
   if (gIdx >= ppl.length) gIdx = 0;
-  const gsel = '<label class="chk">見る人 <select data-ggrp aria-label="振り返り会で見る人">' + gGroups().map((g) => '<option value="' + esc(g[0]) + '"' + (g[0] === gGroupNow() ? ' selected' : '') + '>' + esc(g[1]) + '</option>').join('') + '</select></label>';
+  const gopt = (g) => '<option value="' + esc(g[0]) + '"' + (g[0] === gGroupNow() ? ' selected' : '') + '>' + esc(g[1]) + '</option>';
+  const gls = gGroups();
+  const gsel = '<label class="chk">見る人 <select data-ggrp aria-label="振り返り会で見る人">' + gls.filter((g) => !g[2]).map(gopt).join('') +
+    ['グループ', '期'].map((h) => { const l = gls.filter((g) => g[2] === h); return l.length ? '<optgroup label="' + h + '">' + l.map(gopt).join('') + '</optgroup>' : ''; }).join('') + '</select></label>';
   const months = '<div class="gmonths" role="group" aria-label="振り返る月">' + Array.from({ length: 12 }, (_, i) => i + 1).map((m) => '<button type="button" data-gmon="' + m + '" aria-pressed="' + (m === gMonth) + '">' + m + '月</button>').join('') + '</div>';
   const seg = '<div class="seg2" role="group" aria-label="並べ方"><button type="button" data-gone="0" aria-pressed="' + !gOne + '">みんな並べる</button><button type="button" data-gone="1" aria-pressed="' + gOne + '">1人ずつ</button></div>';
   const big = '<label class="chk"><input type="checkbox" data-gbig' + (document.body.classList.contains('big') ? ' checked' : '') + '> 文字を大きく</label>';
@@ -2764,7 +2778,8 @@ function renderAtt() {
   $('#aModeSeg').innerHTML = modes.map(([k, l]) => '<button type="button" data-amode="' + k + '" aria-pressed="' + (k === aMode) + '">' + l + '</button>').join('');
   $('#aMonthBar').hidden = aMode === 'day';
   $('#aMTitle').textContent = ymLabel(aMonth);
-  $('#aKindSeg').innerHTML = [['正規練', '正規練'], ['朝練', '朝練'], ['mine', '自分の参加練習']].map(([k, l]) => '<button type="button" data-akind="' + k + '" aria-pressed="' + (k === aKindF) + '">' + l + '</button>').join('');
+  const aKindNow = aMode === 'admin' ? aAdminKind() : aKindF;
+  $('#aKindSeg').innerHTML = [['正規練', '正規練'], ['朝練', '朝練'], ['mine', '自分の参加練習']].filter((k) => aMode !== 'admin' || k[0] !== 'mine').map(([k, l]) => '<button type="button" data-akind="' + k + '" aria-pressed="' + (k === aKindNow) + '">' + l + '</button>').join('');
   if (aMode === 'ans') renderAttAns();
   if (aMode === 'cal') renderAttCal();
   if (aMode === 'day') renderAttDay();
@@ -3073,21 +3088,26 @@ function aRollNote() {
 // 点呼の途中で閉じようとしたら止める（まだ送っていない印があるとき）
 window.addEventListener('beforeunload', (e) => { if (Object.keys(aRollQ).length || aRollBusy) { aRollFlush(); e.preventDefault(); e.returnValue = ''; } });
 
-/* 管理 */
+/* 管理：上の「正規練／朝練」で中身が切りかわる（学生の希望 2026-12-10）
+   正規練＝正規練の枠・変更申請・未回答・担任・指導者の来られる日、朝練＝朝練の枠・朝練の日程・競技のメンバー */
+const aAdminKind = () => (aKindF === '朝練' ? '朝練' : '正規練');
 function renderAttAdmin() {
+  const kind = aAdminKind();
   const list = A.slots.filter((s) => ymOf(s.date) === aMonth);
+  const klist = list.filter((s) => s.kind === kind);
   let h = '';
   // 枠（外務局・主将局）
   if (A.me.gaimu) {
+    const list = klist;
     const draft = list.filter((s) => !s.ok);
-    h += '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の枠（' + list.length + '件・確認前 ' + draft.length + '件） <button type="button" class="sortbtn" id="aAddSlot">＋ 枠を足す</button>' +
+    h += '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の' + kind + 'の枠（' + list.length + '件・確認前 ' + draft.length + '件） <button type="button" class="sortbtn" id="aAddSlot">＋ 枠を足す</button>' +
       (A.me.core && draft.length ? ' <button type="button" class="sortbtn" id="aOkAll">確認前の' + draft.length + '件をすべて確認済みにする</button>' : '') + '</h3>';
     h += '<p class="lead">外務局は前月' + A.rules.slotDueDay + '日までに入れてください（決まった枠から順に）。外務局が日時・場所を直すと「確認前」に戻ります。</p>';
     h += list.length ? '<div class="rows">' + list.map((s) => '<div class="arow"><span class="grow">' + aHead(s) + '</span><button type="button" class="sortbtn" data-aedit="' + esc(s.id) + '">直す</button></div>').join('') + '</div>' : '<div class="empty">まだありません</div>';
     h += '</div>';
   }
   // 承認待ち（主将局）
-  if (A.me.core) {
+  if (A.me.core && kind === '正規練') {
     const reqs = A.atts.filter((a) => a.req);
     h += '<div class="lgroup"><h3>変更申請（' + reqs.length + '件）</h3>' + (reqs.length ? '<div class="rows">' + reqs.map((a) => {
       const s = A.slots.find((x) => x.id === a.slot);
@@ -3108,7 +3128,7 @@ function renderAttAdmin() {
   }
   // 朝練の競技（競技リーダー・主将局）
   const mySports = A.me.core ? A.sports : A.me.leaderOf;
-  if (mySports.length) {
+  if (kind === '朝練' && (mySports.length || A.me.core)) {
     const ms = list.filter((s) => s.kind === '朝練');
     h += '<div class="lgroup"><h3>朝練の日程（どの枠でどの競技がやるか）</h3><p class="lead">数字は「その競技の人のうち行ける・遅刻・早退と答えた人数／競技の人数」。押すとその日にやる・やらないが切りかわり、みんなのカレンダーに出ます。</p>';
     h += ms.length ? '<div class="scroll"><table class="atbl"><thead><tr><th>枠</th>' + mySports.map((x) => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>' + ms.map((s) => '<tr><th>' + esc(md(s.date) + ' ' + s.start) + '</th>' + mySports.map((x) => {
@@ -3118,8 +3138,9 @@ function renderAttAdmin() {
       return '<td><button type="button" class="asel' + (on ? ' on' : '') + '" data-sp="' + esc(x) + '" data-s="' + esc(s.id) + '" title="' + esc(yes.join('、')) + '">' + (on ? '✓ ' : '') + yes.length + '/' + mem.length + '</button></td>';
     }).join('') + '</tr>').join('') + '</tbody></table></div>' : '<div class="empty">この月の朝練の枠はまだありません</div>';
     h += '</div>';
-    // 競技のメンバー
-    h += '<div class="lgroup"><h3>競技のメンバー</h3>' + mySports.map((x) => {
+    // 競技のメンバー（主将局は新しい競技も作れる）
+    h += '<div class="lgroup"><h3>競技のメンバー' + (A.me.core ? ' <button type="button" class="sortbtn" id="aAddSport">＋ 競技を足す</button>' : '') + '</h3>' +
+      (A.me.core ? '<p class="lead">新しい競技を足したら、人を足してください。リーダーは台帳の『朝練の競技』で「リーダー」を「はい」にします。</p>' : '') + mySports.map((x) => {
       const mem = A.sportMembers[x] || [];
       const others = A.students.filter((m) => !mem.includes(m.name));
       return '<div class="asport"><b>' + esc(x) + '</b>' + (A.leaders[x] ? ' <small>リーダー：' + esc(A.leaders[x]) + '</small>' : '') + '<p class="achips">' +
@@ -3127,7 +3148,7 @@ function renderAttAdmin() {
         '<select data-spadd="' + esc(x) + '"><option value="">＋ 人を足す</option>' + [1, 2, 3, 4].map((gr) => { const l = others.filter((m) => m.grade === gr); return l.length ? '<optgroup label="' + esc(gradeName(gr)) + '">' + l.map((m) => '<option>' + esc(m.name) + '</option>').join('') + '</optgroup>' : ''; }).join('') + '</select></div>';
     }).join('') + '</div>';
   }
-  $('#aBody').innerHTML = h || '<div class="empty">ここで使えるものはありません</div>';
+  $('#aBody').innerHTML = h || '<div class="empty">' + (kind === '正規練' && A.me.leaderOf.length ? '競技リーダーの管理は「朝練」にあります' : 'ここで使えるものはありません') + '</div>';
 }
 
 // Slackに貼る催促の文：出欠がまだの人と、担任ができるかがまだの人を分けて名前を出す（メールは見てもらえないため。学生 2026-12-07）
@@ -3172,7 +3193,7 @@ function aOpenSlot(s) {
   aEditing = s || null;
   $('#asTitle').textContent = s ? '枠を直す' : '枠を足す';
   $('#asDate').value = s ? s.date : aMonth + '-01';
-  $('#asKind').value = s ? s.kind : '正規練';
+  $('#asKind').value = s ? s.kind : aAdminKind();
   $('#asStart').value = s ? s.start.padStart(5, '0') : '';
   $('#asEnd').value = s && s.end ? s.end.padStart(5, '0') : '';
   $('#asPlace').value = s ? s.place : '';
@@ -3300,9 +3321,15 @@ $('#v-att').addEventListener('click', async (e) => {
     renderAtt(); return;
   }
   if (t.id === 'aAddSlot') { aOpenSlot(null); return; }
+  if (t.id === 'aAddSport') {
+    const name = (prompt('新しい競技の名前（例：団体実戦）') || '').trim();
+    if (!name) return;
+    try { const r = await api('addSport', name); A.sports = r.sports; A.sportMembers = r.sportMembers; toast('「' + name + '」を足しました。人を足してください'); } catch (er) { toast(errMsg(er)); }
+    renderAtt(); return;
+  }
   if (t.dataset.aedit) { aOpenSlot(A.slots.find((x) => x.id === t.dataset.aedit)); return; }
   if (t.id === 'aOkAll') {
-    const ids = A.slots.filter((s) => ymOf(s.date) === aMonth && !s.ok).map((s) => s.id);
+    const ids = A.slots.filter((s) => ymOf(s.date) === aMonth && !s.ok && s.kind === aAdminKind()).map((s) => s.id);
     try { const r = await api('confirmSlots', ids, true); A.slots.forEach((s) => { if (r.done.includes(s.id)) s.ok = true; }); toast(r.done.length + '件を確認済みにしました'); } catch (er) { toast(errMsg(er)); }
     renderAtt(); return;
   }
@@ -3488,7 +3515,7 @@ const demo = (() => {
   const gComments = [{ at: Date.now() - 864e5, goal: 'G0004', owner: '石田', by: '森先生', text: '海老は腰の高さを意識すると安定します。動画を撮って見比べてみましょう。' },
     { at: Date.now() - 5e7, goal: 'G0004', owner: '石田', by: '石田', text: 'ありがとうございます！次の稽古で撮ってみます。' }];
   const gPeople = [['青山', '24'], ['石田', '24'], ['上野', '25'], ['北村', '25'], ['坂井', '26'], ['小野', '26']]
-    .map(([name, ki], i) => ({ name, ki, grade: GY - 1999 - Number(ki), dept: '', group: i % 2 ? 'B班' : 'A班' }));
+    .map(([name, ki], i) => ({ name, ki, grade: GY - 1999 - Number(ki), dept: '', group: String(i % 3 + 1) }));
   const teamUnits = { 新歓首脳: ['新歓首脳', '新歓代表', 'SNS', 'パンフ', 'PV', 'パワポ', '看板デザイン', 'ビラ', '企画・看板組み立て', '新入生係', 'ご飯・会計', '演武', 'デジタル'] };
   // 出欠の見本（名前・日付は架空）。正規練は火・木・土、朝練は月・水・金
   const aCy = (k) => Number(k.slice(0, 4)) + (k.slice(5, 7) === '12' && k.slice(8, 10) >= '14' ? 1 : 0);
@@ -3592,6 +3619,7 @@ const demo = (() => {
     confirmSlots(ids, ok) { ids.forEach((id) => { aFind(id).ok = ok; }); return { done: ids }; },
     deleteSlot(id) { aSlots.splice(aSlots.indexOf(aFind(id)), 1); return { deleted: id }; },
     setSlotSports(id, sp, on) { const s = aFind(id); s.sports = s.sports.filter((x) => x !== sp).concat(on ? [sp] : []); return { slot: s }; },
+    addSport(name) { if (aSport[name]) throw new Error('「' + name + '」はもうあります'); aSport[name] = []; return { sports: Object.keys(aSport), sportMembers: aSport }; },
     setSportMember(sp, name, on) { aSport[sp] = aSport[sp].filter((x) => x !== name).concat(on ? [name] : []); return { sportMembers: aSport }; },
     saveRoll(id, names, value) {
       return { saved: names.map((n) => { let a = aAtts.find((x) => x.slot === id && x.name === n); if (!a) { a = { slot: id, name: n, ans: '', reason: '', time: '', tannin: '', via: '', req: null }; aAtts.push(a); } a.roll = value; a.rollBy = value ? aMe : ''; return a; }) };
@@ -3615,7 +3643,7 @@ const demo = (() => {
       if ('cat' in change || 'unit' in change) tasks.concat(draft).filter((x) => x.parent === id).forEach((x) => { x.cat = t.cat || ''; x.unit = t.unit || ''; });
       return { task: t, note };
     },
-    goalData() { return { me: { name: me.name, teacher: !!me.teacher }, year: GY, nowYear: GY, years: [GY], people: gPeople, goals, comments: gComments }; },
+    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, goals, comments: gComments }; },
     saveGoal(item) {
       if (me.teacher) throw new Error('目標を書けるのは部員だけです（指導者はコメントで）');
       if (item.id) {
