@@ -3200,10 +3200,12 @@ function renderAttAdmin() {
     h += '</div>';
     // 競技のメンバー（主将局は新しい競技も作れる）
     h += '<div class="lgroup"><h3>競技のメンバー' + (A.me.core ? ' <button type="button" class="sortbtn" id="aAddSport">＋ 競技を足す</button>' : '') + '</h3>' +
-      (A.me.core ? '<p class="lead">新しい競技を足したら、人を足してください。リーダーは台帳の『朝練の競技』で「リーダー」を「はい」にします。</p>' : '') + mySports.map((x) => {
+      (A.me.core ? '<p class="lead">新しい競技を足したら、人を足して「リーダー」を選んでください。</p>' : '') + mySports.map((x) => {
       const mem = A.sportMembers[x] || [];
       const others = A.students.filter((m) => !mem.includes(m.name));
-      return '<div class="asport"><b>' + esc(x) + '</b>' + (A.leaders[x] ? ' <small>リーダー：' + esc(A.leaders[x]) + '</small>' : '') + '<p class="achips">' +
+      // リーダー：主将局と今のリーダーが選べる（台帳を開かなくてよい）
+      const lead = '<label class="aslead">リーダー <select data-splead="' + esc(x) + '"><option value="">（まだ）</option>' + mem.map((n) => '<option' + (A.leaders[x] === n ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select></label>';
+      return '<div class="asport"><b>' + esc(x) + '</b> ' + lead + '<p class="achips">' +
         mem.map((n) => '<span>' + esc(n) + (A.leaders[x] === n ? '' : ' <button type="button" class="ax" data-spdel="' + esc(x) + '" data-n="' + esc(n) + '" aria-label="' + esc(n + 'を' + x + 'から外す') + '">×</button>') + '</span>').join('') + '</p>' +
         '<select data-spadd="' + esc(x) + '"><option value="">＋ 人を足す</option>' + [1, 2, 3, 4].map((gr) => { const l = others.filter((m) => m.grade === gr); return l.length ? '<optgroup label="' + esc(gradeName(gr)) + '">' + l.map((m) => '<option>' + esc(m.name) + '</option>').join('') + '</optgroup>' : ''; }).join('') + '</select></div>';
     }).join('') + '</div>';
@@ -3426,6 +3428,11 @@ $('#v-att').addEventListener('input', (e) => {
 });
 $('#v-att').addEventListener('change', async (e) => {
   if (e.target.id === 'aDaySel') { aDay = e.target.value; renderAtt(); return; }
+  if (e.target.dataset.splead && e.target.value) {
+    try { const r = await api('setSportLeader', e.target.dataset.splead, e.target.value); A.sportMembers = r.sportMembers; A.leaders = r.leaders; toast(e.target.value + ' さんをリーダーにしました'); } catch (er) { toast(errMsg(er)); }
+    renderAtt();
+    return;
+  }
   if (e.target.dataset.spadd && e.target.value) {
     try { const r = await api('setSportMember', e.target.dataset.spadd, e.target.value, true); A.sportMembers = r.sportMembers; toast('足しました'); } catch (er) { toast(errMsg(er)); }
     renderAtt();
@@ -3682,6 +3689,7 @@ const demo = (() => {
     setSlotSports(id, sp, on) { const s = aFind(id); s.sports = s.sports.filter((x) => x !== sp).concat(on ? [sp] : []); return { slot: s }; },
     sendIdea(item) { if (!String((item || {}).text || '').trim()) throw new Error('内容を書いてください'); return { ok: true }; },
     addSport(name) { if (aSport[name]) throw new Error('「' + name + '」はもうあります'); aSport[name] = []; return { sports: Object.keys(aSport), sportMembers: aSport }; },
+    setSportLeader(sp, name) { if (!aSport[sp].includes(name)) aSport[sp].push(name); aLead[sp] = name; return { sportMembers: aSport, leaders: aLead }; },
     setSportMember(sp, name, on) { aSport[sp] = aSport[sp].filter((x) => x !== name).concat(on ? [name] : []); return { sportMembers: aSport }; },
     saveRoll(id, names, value) {
       return { saved: names.map((n) => { let a = aAtts.find((x) => x.slot === id && x.name === n); if (!a) { a = { slot: id, name: n, ans: '', reason: '', time: '', tannin: '', via: '', req: null }; aAtts.push(a); } a.roll = value; a.rollBy = value ? aMe : ''; return a; }) };
