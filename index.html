@@ -2846,6 +2846,15 @@ function renderAtt() {
 }
 
 /* 回答 */
+// 遅刻・早退の時刻：前に入れた時刻（正規練・朝練、遅刻・早退ごと）。初めてなら遅刻は開始の30分後、早退は終わりの30分前（学生の要望 2026-12-12）
+function aTimeGuess(s, ans) {
+  const last = store.get('aTime|' + s.kind + '|' + ans, '');
+  if (/^\d{1,2}:\d{2}$/.test(last)) return last;
+  const mins = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const st = mins(s.start), en = mins(s.end);
+  const m = ans === '遅刻' ? (st == null ? null : st + 30) : en != null ? en - 30 : st != null ? st + 60 : null;
+  return m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+}
 function aVal(s) {
   if (aDraft[s.id]) return aDraft[s.id];
   if (A.me.teacher) { const t = aTMine(s.id); return t ? { ans: t.ans, memo: t.memo } : {}; }
@@ -2874,7 +2883,8 @@ function renderAttAns() {
     : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。' +
       // 朝練は理由がいらない（遅刻・早退は時刻だけ）。正規練は理由が必要
       (aKindF === '朝練' ? '朝練は「行ける／遅刻／早退／行けない」で答えます。遅刻・早退は時刻だけ入れます（理由はいりません）。' : '遅刻・早退・欠席は理由が必要です。') +
-      '締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は' + aTodayLimit() + '「当日連絡」できます。</p>';
+      '締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は' + aTodayLimit() + '「当日連絡」できます。' +
+      '押した答えは、もう一度押すと外せます（送ったあとの答えも、外して「送る」で消えます。締め切りのあとは、自分の学年が対象でない枠だけ）。</p>';
   if (!list.length) {
     $('#aBody').innerHTML = html + '<div class="empty">この月の枠はまだありません' + (A.me.gaimu ? '（「管理」から足せます）' : '') + '</div>';
     return;
@@ -3303,7 +3313,22 @@ $('#v-att').addEventListener('click', async (e) => {
   if (m) { aMode = m.dataset.amode; store.set('aMode', aMode); renderAtt(); window.scrollTo(0, 0); return; }
   const card = t.closest('.acard');
   const ab = t.closest('[data-ans]');
-  if (ab && card) { aSetDraft(card.dataset.slot, { ans: ab.dataset.ans }); renderAtt(); const f = document.querySelector('.acard[data-slot="' + card.dataset.slot + '"] [data-areason]'); if (f && !f.value) f.focus(); return; }
+  if (ab && card) {
+    const id = card.dataset.slot, s = A.slots.find((x) => x.id === id), v = aVal(s);
+    if (!A.me.teacher && v.ans === ab.dataset.ans) {
+      // 押してある答えをもう一度押した＝外す（学生の要望 2026-12-12）
+      const a0 = aMine(id), sv = a0 ? (a0.req || a0) : {};
+      if (aDraft[id] && sv.ans && v.ans !== sv.ans) { delete aDraft[id]; delete aErr[id]; renderAtt(); return; }  // 押し間違い：送ってある答えに戻す
+      if (sv.ans && s.phase !== 'open' && aNeed(s, A.me.name)) { toast('締め切りのあとは答えを消せません。変えるときは別の答えを選んでください（変更申請になります）'); return; }
+      aSetDraft(id, { ans: '', reason: '', time: '' });
+      if (!sv.ans && (aDraft[id].tannin || '') === (sv.tannin || '')) delete aDraft[id];  // まだ送っていない答え：外すだけ
+      renderAtt();
+      if (sv.ans) toast('下の「送る」を押すと、この答えが消えます');
+      return;
+    }
+    const patch = { ans: ab.dataset.ans };
+    if ((patch.ans === '遅刻' || patch.ans === '早退') && (!v.time || v.ans !== patch.ans)) patch.time = aTimeGuess(s, patch.ans);
+    aSetDraft(id, patch); renderAtt(); const f = document.querySelector('.acard[data-slot="' + card.dataset.slot + '"] [data-areason]'); if (f && !f.value) f.focus(); return; }
   const tb = t.closest('[data-tan]');
   if (tb && card) { aSetDraft(card.dataset.slot, { tannin: tb.dataset.tan }); renderAtt(); return; }
   if (t.id === 'aFillAll') {
@@ -3421,7 +3446,11 @@ $('#v-att').addEventListener('input', (e) => {
   const card = e.target.closest('.acard');
   if (!card) return;
   if (e.target.matches('[data-areason]')) aSetDraft(card.dataset.slot, { reason: e.target.value });
-  if (e.target.matches('[data-atime]')) aSetDraft(card.dataset.slot, { time: e.target.value });
+  if (e.target.matches('[data-atime]')) {
+    aSetDraft(card.dataset.slot, { time: e.target.value });
+    const s = A.slots.find((x) => x.id === card.dataset.slot), d = aDraft[card.dataset.slot];
+    if (s && e.target.value) store.set('aTime|' + s.kind + '|' + d.ans, e.target.value);  // 次から同じ時刻を最初に入れておく
+  }
   if (e.target.matches('[data-amemo]')) aSetDraft(card.dataset.slot, { memo: e.target.value });
   card.classList.add('dirty');
   renderAttBar();
@@ -3654,6 +3683,8 @@ const demo = (() => {
       const saved = [], errors = [];
       items.forEach((it) => {
         const s = aFind(it.slot);
+        const old = aAtts.find((x) => x.slot === s.id && x.name === aMe);
+        if (!it.ans && old && old.ans) { Object.assign(old, { ans: '', reason: '', time: '', req: null, judge: '', via: '取り消し' }); saved.push(old); return; }  // 取り消し
         if (!it.ans) { errors.push({ slot: s.id, msg: '答えを選んでください' }); return; }
         if (!['出席', '行ける'].includes(it.ans) && s.kind !== '朝練' && !String(it.reason || '').trim()) { errors.push({ slot: s.id, msg: '理由を書いてください' }); return; }
         if ((it.ans === '遅刻' || it.ans === '早退') && !it.time) { errors.push({ slot: s.id, msg: (it.ans === '遅刻' ? '来られる' : '出る') + '時刻を「18:30」の形で入れてください' }); return; }
