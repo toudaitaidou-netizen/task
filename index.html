@@ -875,7 +875,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 'use strict';
 const GAS = typeof google !== 'undefined' && google.script && google.script.run;
 // Googleの外（GitHub Pages など）に置くときは、ここにWebアプリのURL（…/exec）が入る（build_page.py が入れる）
-const API = 'https://script.google.com/macros/s/AKfycbz1wsnJpZzTnsmwJvqonaEqORGI3KUUj_yjEp-8p_XHhaj7Vg_mfmOwiZR_lWukMYhe/exec';
+const API = 'https://script.google.com/macros/s/AKfycbysVfW_sx_a8t-hrldzFzwXknZcTeNuAz60DD333-HhlVuhYDoEVwlgpPckPIghQjXb/exec';
 const REMOTE = !GAS && !!API;
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
