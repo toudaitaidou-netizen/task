@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Shippori+Mincho+B1:wght@700&display=swap">
 <!--
-  タスク画面（AppServer.gs から開く）。部の共有アカウントのスプレッドシート『台帳』を読み書きする。
+  タスク画面（AppServer.gs から開く）。台帳（専用アカウント tasktaidou のスプレッドシート）を読み書きする。
   google.script.run がないとき（手元で開いたとき・デモ）は、見本のデータで動く。
 -->
 <style>
@@ -1149,7 +1149,7 @@ function addedBy(src) {
   if (src === '行事' || src === '型') return '自動（行事の日付から）';
   if (/^来年分/.test(src)) return '自動（去年の分から）';
   if (/^主務カレンダー/.test(src)) return '昔の主務カレンダーから写したもの';
-  if (src === 'メール') return '自動（共有アカウントのメールから）';
+  if (src === 'メール') return '自動（部のメールから）';
   if (src === '手入力') return '台帳に直接（主務など）';
   return src;
 }
