@@ -464,6 +464,8 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .amb { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .amb h2 { margin: 0 4px; font-size: 18px; min-width: 6.5em; text-align: center; }
 .amb { flex-wrap: wrap; } .akind { display: inline-flex; }
+.arolltan { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; vertical-align: 1px; }
+.arolltl { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
 .acards { display: flex; flex-direction: column; gap: 10px; padding-bottom: 80px; }
 .asend2 { text-align: center; margin: 4px 0 96px; }  /* 下の帯が見えない・押せないスマホのための、一覧の下の「送る」 */
 .acard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; scroll-margin: 90px; }
@@ -3114,16 +3116,20 @@ function renderAttDay() {
     $('#aBody').innerHTML = h;
     return;
   }
-  const people = aExpected(s).concat(A.students.filter((m) => !aExpected(s).includes(m) && aAttsOf(s.id).some((a) => a.name === m.name && a.roll)));
+  // 担任の人は、出席の対象の学年でなくても点呼に出す（学生の要望 2026-12-14：点呼の欄で担任が分かるように）
+  const tl = s.tl || [];
+  const people = aExpected(s).concat(A.students.filter((m) => !aExpected(s).includes(m) && (tl.includes(m.name) || aAttsOf(s.id).some((a) => a.name === m.name && a.roll))));
   const left = people.filter((m) => !aRollLabel(s, m).r);
   h += '<div class="lgroup"><h3>点呼（押すたびに 来た → 来ていない → 遅れて来た → 空 と変わります） <small id="aRollSave" class="num" style="font-weight:400;color:var(--muted)">' + (aRollBusy || Object.keys(aRollQ).length ? '保存中…' : '保存済み') + '</small></h3>';
   h += '<p class="arollbar"><button type="button" class="btn primary" id="aRollAll"' + (left.length ? '' : ' disabled') + '>まだ印のない ' + left.length + ' 人をまとめて「来た」にする</button> <button type="button" class="iconbtn" id="aRollRest"' + (left.length ? '' : ' disabled') + '>…「来ていない」にする</button></p>' +
-    '<p class="lead" style="margin-top:0">欠席の連絡がある人は「来ていない」、遅刻の連絡がある人は空のまま（来たら押す）。そのあと、ちがう人だけ押して直します。</p>';
+    '<p class="lead" style="margin-top:0">欠席の連絡がある人は「来ていない」、遅刻の連絡がある人は空のまま（来たら押す）。そのあと、ちがう人だけ押して直します。</p>' +
+    (tl.length ? '<p class="arolltl"><b>担任（' + tl.length + '人）</b>：' + tl.map((n) => esc(n) + '（' + esc(aRollLabel(s, { name: n }).r || 'まだ') + '）').join('、') +
+      ((s.sw || []).length ? '<br><small>代わりを探している：' + esc(s.sw.join('、')) + '</small>' : '') + '</p>' : '');
   [4, 3, 2, 1].forEach((gr) => {
     const l = people.filter((m) => gradeAt(m.name, s) === gr);
     if (!l.length) return;
     h += '<h4 class="agr">' + esc(gradeName(gr)) + '（' + l.filter((m) => aRollLabel(s, m).r === '来た' || aRollLabel(s, m).r === '遅れて来た').length + '/' + l.length + '）</h4><div class="aroll">' +
-      l.map((m) => { const x = aRollLabel(s, m); return '<button type="button" data-roll="' + esc(m.name) + '" class="r' + ({ 来た: 1, 遅れて来た: 2, 来ていない: 3 }[x.r] || 0) + (x.bad ? ' bad' : '') + '"><b>' + esc(m.name) + '</b><small>' + esc(x.r || '　') + (x.note ? '・' + esc(x.note) : '') + '</small></button>'; }).join('') + '</div>';
+      l.map((m) => { const x = aRollLabel(s, m); return '<button type="button" data-roll="' + esc(m.name) + '" class="r' + ({ 来た: 1, 遅れて来た: 2, 来ていない: 3 }[x.r] || 0) + (x.bad ? ' bad' : '') + '"><b>' + (tl.includes(m.name) ? '<span class="arolltan">担</span>' : '') + esc(m.name) + '</b><small>' + esc(x.r || '　') + (x.note ? '・' + esc(x.note) : '') + '</small></button>'; }).join('') + '</div>';
   });
   const bad = people.map((m) => ({ m, x: aRollLabel(s, m) })).filter((o) => o.x.bad);
   h += '<p class="lead">無断：' + (bad.length ? bad.map((o) => esc(o.m.name + '（' + o.x.note + '）')).join('、') : 'なし') + '</p></div>';
