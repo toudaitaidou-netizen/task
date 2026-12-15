@@ -64,7 +64,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { min-height: 100%; }
+html, body { min-height: 100%; overscroll-behavior-y: contain; }  /* 下に引いて読み込み直す動き（Android の Chrome など）を止める：送る前の答えが消えないように。最新にするのは上の「↻」 */
 body {
   margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-ui);
   font-size: 15px; line-height: 1.55; -webkit-text-size-adjust: 100%;
@@ -465,6 +465,7 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .amb h2 { margin: 0 4px; font-size: 18px; min-width: 6.5em; text-align: center; }
 .amb { flex-wrap: wrap; } .akind { display: inline-flex; }
 .acards { display: flex; flex-direction: column; gap: 10px; padding-bottom: 80px; }
+.asend2 { text-align: center; margin: 4px 0 96px; }  /* 下の帯が見えない・押せないスマホのための、一覧の下の「送る」 */
 .acard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; scroll-margin: 90px; }
 .acard.unans { border-left: 4px solid var(--ext); }
 .acard.dirty { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -730,6 +731,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       <span class="amb" id="aMonthBar"><button class="nav" id="aPrev" type="button" aria-label="前の月">‹</button><h2 id="aMTitle" class="num"></h2><button class="nav" id="aNext" type="button" aria-label="次の月">›</button><span class="seg2 akind" id="aKindSeg" role="group" aria-label="表示する練習"></span></span>
     </div>
     <div id="aBody"><div class="empty">読み込み中…</div></div>
+    <div class="asend2" id="aSend2Wrap" hidden><button type="button" class="btn primary" id="aSend2">まだ送っていない答えを送る</button></div>
     <div class="abar" id="aBar" hidden><span id="aBarN"></span><button type="button" class="btn primary" id="aSend">送る</button></div>
   </section>
 </main>
@@ -1209,7 +1211,7 @@ function render() {
   if ((D.me.teacher || D.me.noTasks) && view !== 'goal') view = 'att';  // 指導者・タスクなしの部員は出欠と目標だけ
   const goal = view === 'goal' || view === 'att';  // タスクの絞り込みを使わないタブ
   const searching = !goal && !!qWords().length;
-  $('#aBar').hidden = view !== 'att' || !Object.keys(aDraft).length;
+  $('#aBar').hidden = $('#aSend2Wrap').hidden = view !== 'att' || !Object.keys(aDraft).length;
   $('#v-search').hidden = !searching;
   VIEWS.forEach((v) => {
     $('#v-' + v).hidden = searching || v !== view;
@@ -2788,6 +2790,7 @@ async function loadAtt() {
     })));
     if (aMonthAuto) aMonth = null;
     aInitMonth();
+    aRestoreDraft();
     if (view === 'att') renderAtt();
     attBadge();
   }, (e) => { if (A) toast('出欠を最新にできませんでした：' + errMsg(e)); else $('#aBody').innerHTML = '<div class="err">' + esc(errMsg(e)) + '<br><button type="button" class="btn primary" style="margin-top:10px" onclick="location.reload()">読み込み直す</button></div>'; }).finally(() => { aLoading = null; });
@@ -2956,8 +2959,19 @@ function aCardT(s) {
 }
 function renderAttBar() {
   const n = Object.keys(aDraft).length;
-  $('#aBar').hidden = !n || view !== 'att';
+  $('#aBar').hidden = $('#aSend2Wrap').hidden = !n || view !== 'att';
   $('#aBarN').textContent = n + '件 まだ送っていません';
+  $('#aSend2').textContent = 'まだ送っていない答え（' + n + '件）を送る';
+  // 送る前の答えをスマホに残す：読み込み直し・アプリの切りかえで画面が作り直されても消えないように
+  if (REMOTE) store.set('adraft', n ? { u: auth.u, k: auth.k, at: Date.now(), d: aDraft } : null);
+}
+// 残しておいた送る前の答えを戻す（同じ人・2日以内・まだある枠だけ）
+function aRestoreDraft() {
+  if (!REMOTE || Object.keys(aDraft).length) return;
+  const c = store.get('adraft', null);
+  if (!c || c.u !== auth.u || c.k !== auth.k || !c.d || Date.now() - c.at > 2 * 864e5) return;
+  Object.keys(c.d).forEach((id) => { if (A.slots.some((x) => x.id === id)) aDraft[id] = c.d[id]; });
+  if (Object.keys(aDraft).length) toast('まだ送っていない答えが ' + Object.keys(aDraft).length + '件あります。下の「送る」で送ってください');
 }
 function aSetDraft(id, patch) {
   const s = A.slots.find((x) => x.id === id);
@@ -2969,7 +2983,8 @@ async function aSend() {
   const ids = Object.keys(aDraft);
   if (!ids.length) return;
   const btn = $('#aSend');
-  btn.disabled = true;
+  if (btn.disabled) return;  // 下の帯と一覧の下のボタン、どちらから押しても1回だけ送る
+  btn.disabled = $('#aSend2').disabled = true;
   try {
     if (A.me.teacher) {
       const r = await api('saveTeacherAnswers', ids.map((id) => Object.assign({ slot: id }, aDraft[id])));
@@ -2986,7 +3001,7 @@ async function aSend() {
   } catch (e) {
     toast('送れませんでした：' + errMsg(e));
   } finally {
-    btn.disabled = false;
+    btn.disabled = $('#aSend2').disabled = false;
     renderAtt();
   }
 }
@@ -3471,6 +3486,7 @@ $('#aKindSeg').onclick = (e) => { const b = e.target.closest('[data-akind]'); if
 $('#aPrev').onclick = () => { aMonth = ymAdd(aMonth, -1); aMonthAuto = false; renderAtt(); };
 $('#aNext').onclick = () => { aMonth = ymAdd(aMonth, 1); aMonthAuto = false; renderAtt(); };
 $('#aSend').onclick = aSend;
+$('#aSend2').onclick = aSend;
 $('#asForm').onsubmit = aSaveSlot;
 $('#asClose').onclick = $('#asCancel').onclick = () => $('#asDlg').close();
 $('#asDel').onclick = aDelSlot;
