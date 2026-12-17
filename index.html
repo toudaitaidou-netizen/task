@@ -389,6 +389,10 @@ fieldset { border: 0; padding: 0; margin: 0; }
 }
 .waitbox > div + div { margin-top: 10px; }
 .waitbox button { margin-top: 6px; }
+.waitnote {
+  position: fixed; z-index: 19; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); pointer-events: none;
+  background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700;
+}
 .badge.wait { background: var(--accent-soft); color: var(--accent); }
 
 /* 個人年間目標（目標のタブ）：理想の姿 → 目的 → 年間目標 → 時期・大会 → 月の行動。下から上へ一本でつながる木 */
@@ -884,6 +888,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="waitbox" id="waitBox" role="alert" hidden></div>
+<div class="waitnote" id="waitNote" hidden></div>
 
 <script>
 (() => {
@@ -996,7 +1001,7 @@ async function api(fn, ...args) {
     }
   }
 }
-const KEEP = ['addTask', 'saveSlot', 'setSlotSports'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
+const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'addGoalComment', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
 function api1(fn, ...args) {
   return new Promise((res, rej) => {
     if (REMOTE) {
@@ -1013,13 +1018,20 @@ function api1(fn, ...args) {
 }
 const errMsg = (e) => String((e && e.message) || e).replace(/^Exception:\s*/, '').replace(/^Error:\s*/, '');
 
-/* ---------- 足すときは待たせない ---------- */
-// 「足す」を押したらすぐ画面に出して、台帳への保存は裏でする（保存には数秒かかるため）。
+/* ---------- 保存で待たせない ---------- */
+// 押したらすぐ画面を変えて、台帳への保存は裏でする（保存には数秒かかるため）。
 // 保存できなかったものは消さずに画面の下に残し、「もう一度送る」か「やめる」を選んでもらう。
-let waits = [];        // 保存を待っているもの（{cid, fn, item, label, err, task, done}）
+// 1件＝{ cid：印, key：同じ key のものは順番に送る, scope：task／goal／att／''（画面のどこか）, fn・args()：送るもの, label：だめだったときに出す名前,
+//        apply()：画面を変える（読み込み直した中身の上にも、もう一度かける）, revert()：やめたとき画面を戻す, done(返事)：保存できたとき,
+//        conflict(返事)：ほかの人が先に直していたとき（そのまま送り直してよければ true）, okErr：この返事なら済んでいる, after：先に送るものの cid }
+let waits = [];
+let running = 0;
+const RUN_MAX = 2;     // 同時に送るのはここまで（台帳に書くのは1件ずつなので、増やしても速くならない）
 const nowIds = {};     // 仮の番号 → 台帳の番号（保存が終わったもの）
-let fresh = [];        // 足し終わったばかりのもの（同時に読み込んでいた古い中身で消えないように）
+const nowId = (id) => nowIds[id] || id;
+let fresh = [];        // 保存が終わったばかりのもの（同時に読み込んでいた古い中身で戻らないように、もう一度かける）
 const WAIT_MSG = 'まだ保存しています。数秒待ってから、もう一度押してください';
+const CONFLICT_MSG = 'ほかの人が先に直していました。「もう一度送る」を押すと、自分の内容で保存します';
 const newCid = () => 'w' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 // 文字を入れている途中に画面を描き直さない（入れ終わってから描く）
 function quietly(fn) {
@@ -1027,33 +1039,99 @@ function quietly(fn) {
   if (el && el.closest('main') && /^(TEXTAREA|SELECT)$|^INPUT$/.test(el.tagName) && el.type !== 'checkbox') { setTimeout(() => quietly(fn), 500); return; }
   fn();
 }
+const hasScope = (scope) => !!({ task: D, goal: G, att: A }[scope]);
 function sendLater(w) {
+  w.cid = w.cid || newCid();
+  w.key = w.key || w.cid;
+  w.scope = w.scope || '';
+  w.err = '';
   waits.push(w);
-  sendWait(w);
+  if (w.apply) w.apply();
+  pump();
+}
+// 送れるものから送る（同じ key のものは、前の分が終わってから）
+function pump() {
+  waits.slice().forEach((w) => {
+    if (running >= RUN_MAX || w.run || w.err || !waits.includes(w)) return;
+    if (waits.slice(0, waits.indexOf(w)).some((x) => x.key === w.key) || (w.after && waits.some((x) => x.cid === w.after))) return;
+    w.run = true;
+    running++;
+    sendWait(w).catch((e) => console.warn(e)).finally(() => { w.run = false; running--; pump(); });
+  });
+  showWaits();
 }
 async function sendWait(w) {
-  w.err = '';
-  showWaits();
   let r;
-  try { r = await api(w.fn, Object.assign({ cid: w.cid }, w.item)); } catch (e) { w.err = errMsg(e); showWaits(); return; }
+  try { r = await api(w.fn, ...w.args()); } catch (e) {
+    if (!w.okErr || !w.okErr.test(errMsg(e))) { w.err = errMsg(e); return; }
+    r = null;  // 消すつもりのものがもうない（返事だけが届かず、消せていたときなど）
+  }
+  if (r && r.conflict) {
+    const same = w.conflict(r);
+    if (same !== 'done') {
+      if (same && !w.auto) w.auto = true; else w.err = CONFLICT_MSG;
+      redraw(w.scope);
+      return;
+    }
+  }
   waits = waits.filter((x) => x !== w);
-  showWaits();
   w.done(r);
+  redraw(w.scope);
+}
+// 保存できた中身を画面に入れる。まだ送っていない分は、その上にもう一度かける
+function settled(scope, fn) {
+  fresh = fresh.filter((f) => Date.now() - f.at < 120000);
+  fresh.push({ at: Date.now(), scope, fn });
+  if (hasScope(scope)) { fn(); putWaits(scope, Infinity); }
+}
+// 読み込んだ中身の上に、保存が終わったばかりのもの・保存待ちをのせる（since：読み込みを始めた時刻）
+function putWaits(scope, since) {
+  fresh.forEach((f) => { if (f.scope === scope && f.at >= since) f.fn(); });
+  waits.forEach((w) => { if (w.scope === scope && w.apply) w.apply(); });
+}
+function redraw(scope) {
+  if (!scope) return;
+  quietly(() => {
+    if (!hasScope(scope)) return;
+    if (scope === 'task' && !['goal', 'att'].includes(view)) { render(); if ($('#dayDlg').open) openDay($('#dayAdd').dataset.day); }
+    if (scope === 'goal') { if (view === 'goal') renderGoal(); if ($('#gvDlg').open && gViewing) gComsRender(); }
+    if (scope === 'att') { aRedraw(); attBadge(); }
+  });
+}
+// 保存をやめる：それを待っている分（足している目標の下の段など）もやめて、最新を読み直す
+// （返事だけが届かず、台帳には入っていることもあるため）
+function dropWait(w) {
+  const gone = [w];
+  for (let i = 0; i < gone.length; i++) waits.forEach((x) => { if (x.after === gone[i].cid && !gone.includes(x)) gone.push(x); });
+  waits = waits.filter((x) => !gone.includes(x));
+  gone.reverse().forEach((x) => { if (x.revert && hasScope(x.scope)) x.revert(); });
+  if (hasScope(w.scope)) putWaits(w.scope, Infinity);
+  redraw(w.scope);
+  pump();
+  if (w.scope === 'task') load(true);
+  if (w.scope === 'goal') loadGoals();
+  if (w.scope === 'att') loadAtt();
 }
 function showWaits() {
   const bad = waits.filter((w) => w.err);
   $('#waitBox').hidden = !bad.length;
   $('#waitBox').innerHTML = bad.map((w) => '<div><b>' + esc(w.label) + ' はまだ保存できていません</b><br><small>' + esc(w.err) + '</small><br>' +
     '<button type="button" class="btn primary sm" data-wsend="' + esc(w.cid) + '">もう一度送る</button> <button type="button" class="btn sm" data-wdrop="' + esc(w.cid) + '">やめる</button></div>').join('');
-}
-// 読み込んだ中身の上に、保存待ち・足し終わったばかりのものをのせる（since：読み込みを始めた時刻）
-function putWaits(since) {
-  fresh = fresh.filter((f) => Date.now() - f.at < 120000);
-  fresh.forEach((f) => { if (f.task && f.at >= since) replace(f.task); });
-  waits.forEach((w) => { if (w.task) replace(w.task); });
+  const n = waits.length - bad.length;
+  $('#waitNote').hidden = !n;
+  $('#waitNote').textContent = '保存中…' + (n > 1 ? '（' + n + '件）' : '');
 }
 const dropWaitTask = (cid) => { D.tasks = D.tasks.filter((t) => t.id !== cid); D.draft = D.draft.filter((t) => t.id !== cid); };
 const noWait = (data) => Object.assign({}, data, { tasks: data.tasks.filter((t) => !t.wait), draft: (data.draft || []).filter((t) => !t.wait) });
+const sameVal = (a, b) => String(a == null ? '' : a).trim() === String(b == null ? '' : b).trim();
+// ほかの人が先に直していたとき：もう自分の中身になっていれば 'done'。自分が直した欄を相手が触っていなければ true（そのまま送り直して両方生かす）
+function mergeOk(now, patch, prev) {
+  const ks = Object.keys(patch);
+  if (ks.every((k) => sameVal(now[k], patch[k]))) return 'done';
+  return ks.every((k) => sameVal(now[k], prev[k]));
+}
+// 同じものの保存待ちに、新しい「最後に直した時刻」を渡す（自分の前の保存を「ほかの人が直した」と間違えないように）
+const passSeen = (key, at) => waits.forEach((x) => { if (x.key === key && at) x.seen = at; });
 
 // 前回の中身をスマホに残しておき、開いた瞬間はそれを出す（裏で最新を取って差しかえる）
 function cached() {
@@ -1076,7 +1154,7 @@ function useData(data, since) {
   D = data;
   mergeOld();
   D.draft = D.draft || [];
-  putWaits(since || 0);
+  putWaits('task', since || 0);
   D.events = D.events || [];
   if (!D.draft.length) which = 'live';
   today = pd(D.today);
@@ -1689,26 +1767,50 @@ function replace(t) {
   const i = list.findIndex((x) => x.id === t.id);
   if (i >= 0) list[i] = t; else list.push(t);
 }
-// 戻り値：'ok' | 'conflict' | 'error'
-async function change(id, patch, msg, canUndo = true) {
-  const t = allTasks().find((x) => x.id === id);
+// タスクを直す：すぐ画面を変えて、裏で保存する。戻り値：'ok' | 'error'
+function change(id, patch, msg, canUndo = true) {
+  const t = allTasks().find((x) => x.id === nowId(id));
   if (!t) return 'error';
   if (t.wait) { toast(WAIT_MSG); render(); return 'error'; }
   const prev = {};
   Object.keys(patch).forEach((k) => { prev[k] = t[k]; });
-  try {
-    const r = await api('saveTask', id, patch, t.updated);
-    replace(r.task);
-    render();
-    if (r.conflict) { toast('ほかの人が先に直していました。今の内容を表示します'); return 'conflict'; }
-    if (msg) toast(msg + (r.note ? '。' + r.note : ''), canUndo ? () => change(id, prev, '元に戻しました', false) : null);
-    if (r.note) load(true);  // 来年分が足された・不要になったのを取り込む
-    return 'ok';
-  } catch (e) {
-    toast('保存できませんでした：' + errMsg(e));
-    render();
-    return 'error';
-  }
+  saveTaskLater(t, patch, prev);
+  render();
+  if (msg) toast(msg, canUndo ? () => change(id, prev, '元に戻しました', false) : null);
+  return 'ok';
+}
+function saveTaskLater(t, patch, prev) {
+  const id = t.id, key = 'task|' + id;
+  const put = (vals) => {
+    const now = allTasks().find((x) => x.id === id);
+    if (!now) return;
+    const v = Object.assign({}, vals);
+    if ('order' in v) v.order = Number(v.order) || 0;
+    replace(Object.assign({}, now, v));
+    // 親のカテゴリ・部局を変えたら、子もいっしょに動く（サーバーの saveTask と同じ）
+    const f = {};
+    ['cat', 'unit', 'dept'].forEach((k) => { if (k in v) f[k] = v[k]; });
+    if (Object.keys(f).length && !now.parent) kidsOf(now).forEach((k) => replace(Object.assign({}, k, f)));
+  };
+  const orderOnly = Object.keys(patch).join() === 'order';
+  const w = {
+    key, scope: 'task', fn: 'saveTask', seen: t.updated, label: '「' + t.task.slice(0, 20) + '」の変更',
+    args: () => [id, patch, w.seen],
+    apply: () => put(patch),
+    revert: () => put(prev),
+    conflict(r) {
+      passSeen(key, r.task.updated);
+      settled('task', () => replace(Object.assign({}, r.task)));
+      return mergeOk(r.task, patch, prev) || orderOnly;  // 並び順だけなら、そのまま上書きしてよい
+    },
+    done(r) {
+      passSeen(key, r.task.updated);
+      settled('task', () => replace(Object.assign({}, r.task)));
+      if (r.note) toast(r.note);
+      if (r.note || (!t.parent && ('cat' in patch || 'unit' in patch || 'dept' in patch))) load(true);  // 来年分・いっしょに動いた子を取り込む
+    },
+  };
+  sendLater(w);
 }
 
 // unit：選んだ部局。その部局の人をいちばん上に出す（チームのボードでは『メンバー』J列「チームでの部局」）
@@ -1788,7 +1890,7 @@ function onPlaceChange(what) {
 }
 
 function openEdit(id) {
-  const t = allTasks().find((x) => x.id === (nowIds[id] || id));
+  const t = allTasks().find((x) => x.id === nowId(id));
   if (!t) return;
   if (t.wait) { toast(WAIT_MSG); return; }
   editing = t;
@@ -1899,30 +2001,27 @@ function askDelete() {
   $('#delCancel').focus();  // うっかりEnterで消えないように、最初は「やめる」に合わせておく
 }
 // 2段階目：「削除する」を押したときだけ本当に消す
-async function doDelete() {
-  const t = editing;
+function doDelete() {
+  const t = editing && (allTasks().find((x) => x.id === editing.id) || editing);
   if (!t) return;
-  $('#delOk').disabled = true;
-  try {
-    const r = await api('deleteTask', t.id, t.updated);
-    if (r.conflict) {
-      replace(r.task);
-      $('#delDlg').close();
-      openEdit(t.id);
-      $('#fMsg').textContent = 'ほかの人が先に直していました。今の内容を確かめてから、もう一度「削除」を押してください。';
-      render();
-      return;
-    }
-    D.tasks = D.tasks.filter((x) => !r.deleted.includes(x.id));
-    D.draft = D.draft.filter((x) => !r.deleted.includes(x.id));
-    $('#delDlg').close();
-    $('#dlg').close();
-    render();
-    toast('「' + t.task.slice(0, 16) + '」を削除しました' + (r.deleted.length > 1 ? '（子タスクなど ' + (r.deleted.length - 1) + '件も）' : ''));
-  } catch (e) {
-    $('#delMsg').textContent = '削除できませんでした：' + errMsg(e);
-    $('#delOk').disabled = false;
-  }
+  const gone = [t].concat(kidsOf(t)).map((x) => Object.assign({}, x));
+  if (gone.some((x) => x.wait)) { $('#delMsg').textContent = WAIT_MSG; return; }
+  const key = 'task|' + t.id;
+  const hide = (ids) => ids.forEach(dropWaitTask);
+  const w = {
+    key, scope: 'task', fn: 'deleteTask', seen: t.updated, label: '「' + t.task.slice(0, 20) + '」の削除',
+    args: () => [t.id, w.seen],
+    apply: () => hide(gone.map((x) => x.id)),
+    revert: () => gone.forEach(replace),
+    conflict(r) { passSeen(key, r.task.updated); return false; },
+    okErr: /見つかりません/,
+    done(r) { settled('task', () => hide(r ? r.deleted : gone.map((x) => x.id))); },
+  };
+  sendLater(w);
+  $('#delDlg').close();
+  $('#dlg').close();
+  render();
+  toast('「' + t.task.slice(0, 16) + '」を削除しました' + (gone.length > 1 ? '（子タスク ' + (gone.length - 1) + '件も）' : ''));
 }
 
 let addParent = null;  // 子タスクを足しているときの親（「＋ 子」から来たとき。部局・カテゴリ・親は決まっている）
@@ -2007,15 +2106,14 @@ function addTaskNow(item) {
     status: '未着手', parent: item.parent || '', kind: item.yearly ? '毎年' : '今年だけ', to: '', memo: item.memo || '', updated: 0, source: 'タスク画面（' + D.me.name + '）',
     draft: !!item.draft, order: 0, unit: p ? p.unit || '' : item.unit || '', cat: p ? p.cat || '' : item.cat || '',
   };
-  replace(task);
-  sendLater({ cid, fn: 'addTask', item, task, label: '「' + task.task.slice(0, 20) + '」', err: '', done(r) {
-    nowIds[cid] = r.task.id;
-    fresh.push({ at: Date.now(), task: r.task });
-    dropWaitTask(cid);
-    replace(r.task);
-    quietly(() => { render(); if ($('#dayDlg').open) openDay($('#dayAdd').dataset.day); });
-    if (r.note) { toast(r.note); load(true); }  // 来年分が足されたのを取り込む
-  } });
+  sendLater({ cid, scope: 'task', fn: 'addTask', args: () => [Object.assign({ cid }, item)], label: '「' + task.task.slice(0, 20) + '」',
+    apply: () => replace(task),
+    revert: () => dropWaitTask(cid),
+    done(r) {
+      nowIds[cid] = r.task.id;
+      settled('task', () => { dropWaitTask(cid); replace(Object.assign({}, r.task)); });
+      if (r.note) { toast(r.note); load(true); }  // 来年分が足されたのを取り込む
+    } });
   return task;
 }
 
@@ -2038,14 +2136,10 @@ async function submitForm(e) {
         now.cat = curCat();
         if (isTeamD(editing.dept)) now.unit = $('#fUnit').value;
       }
-      const moved = !editing.parent && kidsOf(editing).length && (now.cat !== (editing.cat || '') || (now.unit != null && now.unit !== (editing.unit || '')));
       Object.keys(now).forEach((k) => { if (String(now[k]) !== String(editing[k] || '')) patch[k] = now[k]; });
       if (!canEdit(editing)) Object.keys(patch).forEach((k) => { if (k !== 'memo') delete patch[k]; });  // 権限がなければメモだけ
       if (!Object.keys(patch).length) { $('#dlg').close(); return; }
-      const r = await change(editing.id, patch, '保存しました', !patch.dept);  // 部のタスクにしたら戻せない（「元に戻す」を出さない）
-      if (r === 'ok') $('#dlg').close();
-      if (r === 'ok' && moved) load(true);  // 子もいっしょに移ったのを取り込む
-      if (r === 'conflict') { openEdit(editing.id); $('#fMsg').textContent = 'ほかの人が先に直していました。今の内容にしたので、もう一度直して保存してください。'; }
+      if (change(editing.id, patch, '保存しました', !patch.dept) === 'ok') $('#dlg').close();  // 部のタスクにしたら戻せない（「元に戻す」を出さない）
     } else {
       const item = {
         task, due: $('#fDue').value, dept: $('#fDept').value, owner: $('#fOwner').value, memo: $('#fMemo').value.trim(),
@@ -2089,7 +2183,6 @@ function openDay(k) {
 }
 
 // 同じ日の並べ替え：見えているとなりと入れ替え、その日の全部に 1,2,3… の順番を付け直す（変わったものだけ保存）
-let saving = Promise.resolve();
 function moveTask(id, dir) {
   const t = pool().find((x) => x.id === id);
   if (!t || !t.due) return;
@@ -2100,19 +2193,9 @@ function moveTask(id, dir) {
   if (full.some((x) => x.wait)) { toast(WAIT_MSG); return; }
   const a = full.indexOf(t), b = full.indexOf(o);
   full[a] = o; full[b] = t;
-  const todo = [];
-  full.forEach((x, n) => { if (x.order !== n + 1) { x.order = n + 1; todo.push(x); } });
+  full.forEach((x, n) => { if (x.order !== n + 1) saveTaskLater(x, { order: String(n + 1) }, { order: x.order }); });
   render();
   if ($('#dayDlg').open) openDay(t.due);
-  saving = saving.then(async () => {
-    for (const x of todo) {
-      try {
-        const r = await api('saveTask', x.id, { order: String(x.order) }, x.updated);
-        if (r.conflict) { toast('ほかの人が先に直していました。最新にします'); await load(true); return; }
-        replace(Object.assign(r.task, { order: x.order }));
-      } catch (e) { toast('並び順を保存できませんでした：' + errMsg(e)); await load(true); return; }
-    }
-  });
 }
 
 /* ---------- 操作 ---------- */
@@ -2120,14 +2203,10 @@ $('#waitBox').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   const w = b && waits.find((x) => x.cid === (b.dataset.wsend || b.dataset.wdrop));
   if (!w) return;
-  if (b.dataset.wsend) { sendWait(w); return; }
-  waits = waits.filter((x) => x !== w);
-  showWaits();
-  // 返事だけが届かず、台帳には入っていることもあるので、最新を読み直して確かめる
-  if (w.task) { dropWaitTask(w.cid); render(); load(true); } else { renderAtt(); loadAtt(); }
+  if (b.dataset.wsend) { w.err = ''; pump(); } else dropWait(w);
 });
 // 保存が終わる前に閉じようとしたら止める
-window.addEventListener('beforeunload', (e) => { if (waits.length || Object.keys(spWait).length) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (waits.length) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('click', (e) => {
   const mv = e.target.closest('[data-move]');
   if (mv) { moveTask(mv.dataset.mid, Number(mv.dataset.move)); return; }
@@ -2187,9 +2266,8 @@ document.addEventListener('change', (e) => {
   const t = allTasks().find((x) => x.id === tick.dataset.tick);
   if (!t) return;
   const to = tick.checked ? '済' : '未着手';
-  change(t.id, { status: to }, '「' + t.task.slice(0, 16) + '」を' + to + 'にしました').then(() => {
-    if ($('#dayDlg').open) openDay($('#dayAdd').dataset.day);
-  });
+  change(t.id, { status: to }, '「' + t.task.slice(0, 16) + '」を' + to + 'にしました');
+  if ($('#dayDlg').open) openDay($('#dayAdd').dataset.day);
 });
 
 $('#tab-task').addEventListener('click', (e) => {
@@ -2403,9 +2481,10 @@ async function loadGoals(year) {
   }
   // 先に頼んだ分は、頼んでから1分以内のときだけ使う（古い中身を最新として出さない）
   const pre = !year && gPre && Date.now() - gPreAt < 60000 ? gPre : null; gPre = null;
+  const since = pre ? gPreAt : Date.now();
   gLoading = (pre || api('goalData', year || (G ? G.year : undefined))).then((data) => {
-    gUse(data);
-    if (REMOTE && data.year === data.nowYear) store.set('gcache', { u: auth.u, k: auth.k, at: Date.now(), G: data });
+    gUse(data, since);
+    if (REMOTE && data.year === data.nowYear) store.set('gcache', { u: auth.u, k: auth.k, at: Date.now(), G: Object.assign({}, data, { goals: data.goals.filter((g) => !g.wait), comments: data.comments.filter((c) => !c.wait) }) });
   }).catch((e) => {
     if (!G) { gErr = e; $('#gBody').innerHTML = '<div class="err"><b>目標を開けませんでした。</b><br>' + esc(errMsg(e)) + '<br><button type="button" class="btn primary" style="margin-top:10px" id="gRetry">読み込み直す</button></div>'; }
     else toast('最新にできませんでした：' + errMsg(e));
@@ -2414,8 +2493,9 @@ async function loadGoals(year) {
   await gLoading;
   if (view === 'goal' && !gErr) renderGoal();
 }
-function gUse(data) {
+function gUse(data, since) {
     G = data;
+    putWaits('goal', since || 0);
     if (!gWhoSet) { gWho = G.me.teacher ? null : G.me.name; gWhoSet = true; }
     if (gWho && gWho !== G_MEET && !gPerson(gWho)) gWho = null;
     if (!gMonth && D) { const [y, m] = D.today.split('-').map(Number); gMonth = G.year === y ? m : 1; }
@@ -2531,6 +2611,8 @@ function gMonthHtml(name) {
 
 /* 書く・直すの窓 */
 function gOpenEdit(g, spec) {
+  if (g && g.wait) { toast(WAIT_MSG); return; }
+  if (spec && spec.parent) spec = Object.assign({}, spec, { parent: nowId(spec.parent) });
   gEditing = g || null;
   gNew = g ? null : spec;
   gDelArm = false;
@@ -2573,7 +2655,7 @@ function gAskUpdate(lv) {
   $('#gAsk').textContent = ask;
   $('#gAsk').style.whiteSpace = 'pre-line';
 }
-async function gSubmit(e) {
+function gSubmit(e) {
   e.preventDefault();
   const lv = gEditing ? gEditing.level : gNew.level;
   const body = $('#gText').value.trim();
@@ -2584,43 +2666,74 @@ async function gSubmit(e) {
   if (lv === '月' && gEditing) item.review = $('#gRev').value.trim();
   if (!gEditing) Object.assign(item, { level: lv, parent: gNew.parent || '', field: lv === '目的' ? document.querySelector('input[name="gf"]:checked').value : '' });
   else item.id = gEditing.id;
-  $('#gSave').disabled = true;
-  try {
-    const r = await api('saveGoal', item, gEditing ? gEditing.updated : 0);
-    if (r.conflict) { gPut(r.goal); gOpenEdit(r.goal); $('#gMsg').textContent = 'ほかの端末で先に直されていました。今の内容にしたので、もう一度直して保存してください。'; return; }
-    gPut(r.goal);
-    $('#gDlg').close();
-    if (lv === '月' && !gEditing) gMonth = gMonthNo(r.goal);
-    renderGoal();
-    toast(gEditing ? '保存しました' : '足しました');
-  } catch (err) {
-    $('#gMsg').textContent = '保存できませんでした：' + errMsg(err);
-  } finally {
-    $('#gSave').disabled = false;
+  if (gEditing) gSaveLater(gEditing, item);
+  else {
+    const g = gAddNow(item);
+    if (lv === '月') gMonth = gMonthNo(g);
   }
+  $('#gDlg').close();
+  renderGoal();
+  toast(gEditing ? '保存しました' : '足しました');
 }
 function gPut(g) {
+  if (g.year !== G.year) return;  // ほかの年を見ている
   const i = G.goals.findIndex((x) => x.id === g.id);
   if (i >= 0) G.goals[i] = g; else G.goals.push(g);
 }
+const gDrop = (ids) => { G.goals = G.goals.filter((x) => !ids.includes(x.id)); };
+// 直す：すぐ画面を変えて、裏で保存する（変えた欄だけ送る）
+function gSaveLater(g, item) {
+  const key = 'goal|' + g.id, prev = {}, patch = {};
+  ['title', 'body', 'review'].forEach((k) => { if (item[k] != null && !sameVal(item[k], g[k])) { patch[k] = item[k]; prev[k] = g[k]; } });
+  if (!Object.keys(patch).length) return;
+  const put = (v) => { const now = gById(g.id); if (now) gPut(Object.assign({}, now, v)); };
+  const w = {
+    key, scope: 'goal', fn: 'saveGoal', seen: (gById(g.id) || g).updated, label: '目標「' + g.body.slice(0, 20) + '」の変更',
+    args: () => [Object.assign({ id: g.id }, patch), w.seen],
+    apply: () => put(patch),
+    revert: () => put(prev),
+    conflict(r) { passSeen(key, r.goal.updated); settled('goal', () => gPut(Object.assign({}, r.goal))); return mergeOk(r.goal, patch, prev); },
+    done(r) { passSeen(key, r.goal.updated); settled('goal', () => gPut(Object.assign({}, r.goal))); },
+  };
+  sendLater(w);
+}
+// 足す：仮の番号ですぐ出す。保存が終わる前でも、その下の段を続けて足せる（上の段が保存できてから送る）
+function gAddNow(item) {
+  const cid = newCid();
+  item.parent = nowId(item.parent || '');
+  const p = item.parent ? gById(item.parent) : null;
+  const field = p ? p.field : item.field || '';
+  const sibs = G.goals.filter((x) => x.owner === G.me.name && x.level === item.level && x.parent === item.parent && x.field === field);
+  const g = { id: cid, wait: true, year: G.year, owner: G.me.name, level: item.level, parent: item.parent, field, title: item.title || '', body: item.body, review: '',
+    order: sibs.reduce((a, x) => Math.max(a, x.order || 0), 0) + 1, updated: 0, by: G.me.name };
+  sendLater({ cid, scope: 'goal', fn: 'saveGoal', after: p && p.wait ? p.id : '', label: '目標「' + g.body.slice(0, 20) + '」',
+    args: () => [Object.assign({ cid }, item, { parent: nowId(item.parent) }), 0],
+    apply: () => gPut(Object.assign({}, g, { parent: nowId(g.parent) })),
+    revert: () => gDrop([cid]),
+    done(r) {
+      nowIds[cid] = r.goal.id;
+      settled('goal', () => { gDrop([cid]); gPut(Object.assign({}, r.goal)); });
+    } });
+  return g;
+}
 // 削除：1回目で「本当に？」に変わり、2回目で消す（下の段もいっしょ）
-async function gDelete() {
+function gDelete() {
   const g = gEditing;
   if (!g) return;
   const n = (function count(id) { return gKids(id).reduce((a, k) => a + 1 + count(k.id), 0); })(g.id);
   if (!gDelArm) { gDelArm = true; $('#gDel').textContent = n ? '本当に削除（下の ' + n + '件も）' : '本当に削除'; return; }
-  $('#gDel').disabled = true;
-  try {
-    const r = await api('deleteGoal', g.id);
-    G.goals = G.goals.filter((x) => !r.deleted.includes(x.id));
-    $('#gDlg').close();
-    renderGoal();
-    toast('削除しました' + (r.deleted.length > 1 ? '（下の段 ' + (r.deleted.length - 1) + '件も）' : ''));
-  } catch (err) {
-    $('#gMsg').textContent = '削除できませんでした：' + errMsg(err);
-  } finally {
-    $('#gDel').disabled = false;
-  }
+  const ids = [g.id];
+  for (let i = 0; i < ids.length; i++) gKids(ids[i]).forEach((k) => ids.push(k.id));
+  const gone = ids.map(gById).filter(Boolean);
+  if (gone.some((x) => x.wait)) { $('#gMsg').textContent = WAIT_MSG; return; }
+  sendLater({ key: 'goal|' + g.id, scope: 'goal', fn: 'deleteGoal', args: () => [g.id], label: '目標「' + g.body.slice(0, 20) + '」の削除',
+    apply: () => gDrop(ids),
+    revert: () => gone.forEach(gPut),
+    okErr: /見つかりません/,
+    done(r) { settled('goal', () => gDrop(r ? r.deleted : ids)); } });
+  $('#gDlg').close();
+  renderGoal();
+  toast('削除しました' + (n ? '（下の段 ' + n + '件も）' : ''));
 }
 
 /* 振り返り会：月1の対面や小グループで、1人1枚のカードを並べて見る（「1人ずつ」で画面に映す） */
@@ -2718,8 +2831,9 @@ document.addEventListener('change', (e) => {
 
 /* 見る・コメントの窓 */
 function gOpenView(id) {
-  const g = gById(id);
+  const g = gById(nowId(id));
   if (!g) return;
+  if (g.wait) { toast(WAIT_MSG); return; }
   gViewing = g;
   const mine = gIsMine(g);
   $('#gvTitle').textContent = (g.owner === G.me.name ? '' : g.owner + 'さんの') + (g.level === '月' ? g.title + 'の行動' : g.level === '時期' ? g.title + 'の目標' : gLabel(g.level));
@@ -2744,41 +2858,36 @@ function gComsRender() {
     ? (others.length ? '送ると、' + others.join('・') + ' さんにメールで届きます' : 'まだコメントはありません。自分のメモとして書くこともできます')
     : '送ると、' + g.owner + ' さんにメールで届きます';
 }
-async function gSend() {
+function gSend() {
   const text = $('#gvNew').value.trim();
   if (!text) { $('#gvMsg').textContent = 'コメントを入れてください'; $('#gvNew').focus(); return; }
-  $('#gvSend').disabled = true;
-  try {
-    const r = await api('addGoalComment', gViewing.id, text);
-    G.comments.push(r.comment);
-    $('#gvNew').value = '';
-    $('#gvMsg').textContent = '';
-    gComsRender();
-    renderGoal();
-    toast('コメントを送りました' + (r.sent && r.sent.length ? '（' + r.sent.join('・') + ' さんにメール）' : ''));
-  } catch (err) {
-    $('#gvMsg').textContent = '送れませんでした：' + errMsg(err);
-  } finally {
-    $('#gvSend').disabled = false;
-  }
+  const cid = newCid(), g = gViewing;
+  const c = { at: Date.now(), goal: g.id, owner: g.owner, by: G.me.name, text, wait: cid };
+  const drop = () => { G.comments = G.comments.filter((x) => x.wait !== cid); };
+  sendLater({ cid, key: 'com|' + g.id, scope: 'goal', fn: 'addGoalComment', args: () => [g.id, text, cid], label: 'コメント「' + text.slice(0, 20) + '」',
+    apply: () => { drop(); G.comments.push(c); },
+    revert: drop,
+    done(r) {
+      const n = r.comment;
+      settled('goal', () => { drop(); if (!G.comments.some((x) => x.goal === n.goal && x.by === n.by && x.text === n.text && Math.abs(x.at - n.at) < 2000)) G.comments.push(n); });
+      if (r.sent && r.sent.length) toast(r.sent.join('・') + ' さんにメールで知らせました');
+    } });
+  $('#gvNew').value = '';
+  $('#gvMsg').textContent = '';
+  gComsRender();
+  renderGoal();
+  toast('コメントを送りました');
 }
 document.addEventListener('input', (e) => { const id = e.target.dataset && e.target.dataset.grd; if (id) gRevDraft[id] = e.target.value; });
-async function gSaveReview(id, btn) {
-  const g = gById(id);
+function gSaveReview(id) {
   const ta = document.getElementById('gr-' + id);
+  const g = gById(nowId(id));
   if (!g || !ta) return;
-  btn.disabled = true;
-  try {
-    const r = await api('saveGoal', { id, review: ta.value.trim() }, g.updated);
-    if (r.conflict) { gPut(r.goal); renderGoal(); toast('ほかの端末で先に直されていました。書いた文は残してあるので、確かめてもう一度保存してください'); return; }
-    delete gRevDraft[id];
-    gPut(r.goal);
-    renderGoal();
-    toast('振り返りを保存しました');
-  } catch (err) {
-    toast('保存できませんでした：' + errMsg(err));
-    btn.disabled = false;
-  }
+  if (g.wait) { toast(WAIT_MSG); return; }
+  gSaveLater(g, { review: ta.value.trim() });
+  delete gRevDraft[id];
+  renderGoal();
+  toast('振り返りを保存しました');
 }
 
 document.addEventListener('click', (e) => {
@@ -2792,7 +2901,7 @@ document.addEventListener('click', (e) => {
   const ad = e.target.closest('[data-gadd]');
   if (ad) { gOpenEdit(null, JSON.parse(ad.dataset.gadd)); return; }
   const rv = e.target.closest('[data-grev]');
-  if (rv) { gSaveReview(rv.dataset.grev, rv); return; }
+  if (rv) { gSaveReview(rv.dataset.grev); return; }
   const v = e.target.closest('[data-gview]');
   if (v) { gOpenView(v.dataset.gview); }
 });
@@ -2811,29 +2920,24 @@ $('#ideaBtn').onclick = () => {
   $('#ideaText').focus();
 };
 $('#ideaClose').onclick = $('#ideaCancel').onclick = () => $('#ideaDlg').close();
-$('#ideaForm').onsubmit = async (e) => {
+$('#ideaForm').onsubmit = (e) => {
   e.preventDefault();
   const text = $('#ideaText').value.trim();
   if (!text) { $('#ideaMsg').textContent = '内容を書いてください'; $('#ideaText').focus(); return; }
-  $('#ideaSend').disabled = true;
-  $('#ideaMsg').textContent = '送っています…';
-  try {
-    await api('sendIdea', { kind: $('#ideaKind').value, where: $('#ideaWhere').value, text, anon: $('#ideaAnon').checked });
-    $('#ideaText').value = '';
-    $('#ideaAnon').checked = false;
-    $('#ideaDlg').close();
-    toast('送りました。ありがとうございます！');
-  } catch (err) {
-    $('#ideaMsg').textContent = errMsg(err);
-    $('#ideaSend').disabled = false;
-  }
+  const cid = newCid();
+  const item = { cid, kind: $('#ideaKind').value, where: $('#ideaWhere').value, text, anon: $('#ideaAnon').checked };
+  sendLater({ cid, fn: 'sendIdea', args: () => [item], label: '要望「' + text.slice(0, 20) + '」', done() {} });
+  $('#ideaText').value = '';
+  $('#ideaAnon').checked = false;
+  $('#ideaDlg').close();
+  toast('送りました。ありがとうございます！');
 };
 $('#gDel').onclick = gDelete;
 $('#gEv').oninput = () => gAskUpdate('時期');
 $('#gEvChips').onclick = (e) => { const b = e.target.closest('[data-gev]'); if (b) { $('#gEv').value = b.dataset.gev; gAskUpdate('時期'); $('#gText').focus(); } };
 $('#gvClose').onclick = $('#gvCancel').onclick = () => $('#gvDlg').close();
 $('#gvSend').onclick = gSend;
-$('#gvEdit').onclick = () => { const g = gViewing; $('#gvDlg').close(); gOpenEdit(g); };
+$('#gvEdit').onclick = () => { const g = gViewing; $('#gvDlg').close(); gOpenEdit(gById(g.id) || g); };
 
 /* ---------- 出欠（出欠のタブ） ---------- */
 // 部員：枠ごとに答える（前月26日まで）→ 締め切りのあとは変更申請、当日は当日連絡。指導者：来られる／来られない
@@ -2876,9 +2980,8 @@ async function loadAtt() {
   const since = Date.now();
   aLoading = (pre || api('attData')).then((data) => {
     A = data;
-    fresh.forEach((f) => { if (f.slot && f.at >= since) aAddSlot(f.slot); });  // 足し終わったばかりの枠
     store.set('acache', { u: auth.u, k: auth.k, at: Date.now(), A: data });
-    Object.values(spWait).forEach((w) => aPutSport(w.id, w.sp, w.on));          // まだ送っていない朝練の競技
+    putWaits('att', since);  // 保存待ち・保存が終わったばかりのもの
     // まだ送っていない点呼の印は、新しい中身の上にもう一度のせる
     Object.keys(aRollQ).forEach((id) => Object.keys(aRollQ[id]).forEach((v) => aRollQ[id][v].forEach((nm) => {
       let a = A.atts.find((x) => x.slot === id && x.name === nm);
@@ -3082,14 +3185,19 @@ async function aSend() {
   const btn = $('#aSend');
   if (btn.disabled) return;  // 下の帯と一覧の下のボタン、どちらから押しても1回だけ送る
   btn.disabled = $('#aSend2').disabled = true;
+  const label = btn.textContent;
+  btn.textContent = '送っています…';
+  const sentAs = {};
+  ids.forEach((id) => { sentAs[id] = JSON.stringify(aDraft[id]); });
+  const sentOk = (id) => { if (JSON.stringify(aDraft[id]) === sentAs[id]) delete aDraft[id]; };  // 送っている間に直した答えは残す
   try {
     if (A.me.teacher) {
       const r = await api('saveTeacherAnswers', ids.map((id) => Object.assign({ slot: id }, aDraft[id])));
-      r.saved.forEach((t) => { A.teacherAtts = A.teacherAtts.filter((x) => !(x.slot === t.slot && x.name === t.name)).concat([t]); delete aDraft[t.slot]; });
+      r.saved.forEach((t) => { A.teacherAtts = A.teacherAtts.filter((x) => !(x.slot === t.slot && x.name === t.name)).concat([t]); sentOk(t.slot); });
       toast('送りました（' + r.saved.length + '件）');
     } else {
       const r = await api('saveAnswers', ids.map((id) => Object.assign({ slot: id }, aDraft[id])));
-      r.saved.forEach((a) => { A.atts = A.atts.filter((x) => !(x.slot === a.slot && x.name === a.name)).concat([a]); delete aDraft[a.slot]; });
+      r.saved.forEach((a) => { A.atts = A.atts.filter((x) => !(x.slot === a.slot && x.name === a.name)).concat([a]); sentOk(a.slot); });
       aErr = {};
       r.errors.forEach((e) => { aErr[e.slot] = e.msg; });
       const req = r.saved.filter((a) => a.req).length;
@@ -3099,6 +3207,7 @@ async function aSend() {
     toast('送れませんでした：' + errMsg(e));
   } finally {
     btn.disabled = $('#aSend2').disabled = false;
+    btn.textContent = label;
     renderAtt();
   }
 }
@@ -3282,7 +3391,7 @@ function renderAttAdmin() {
   const list = A.slots.filter((s) => ymOf(s.date) === aMonth);
   const klist = list.filter((s) => s.kind === kind);
   // 保存待ちの枠：ここにだけ「保存中」で出す（番号が付くまで、答え・点呼・担任には使えないため）
-  const wl = waits.filter((w) => w.fn === 'saveSlot' && ymOf(w.item.date) === aMonth && w.item.kind === kind);
+  const wl = waits.filter((w) => w.fn === 'saveSlot' && w.item && ymOf(w.item.date) === aMonth && w.item.kind === kind);
   let h = '';
   // 枠（外務局・主将局）
   if (A.me.gaimu) {
@@ -3383,48 +3492,64 @@ const aSlotKey = (s) => s.date + s.start.padStart(5, '0');
 const aAddSlot = (x) => { A.slots = A.slots.filter((s) => s.id !== x.id).concat([x]).sort((a, b) => aSlotKey(a).localeCompare(aSlotKey(b))); };
 
 // 朝練の競技：押した瞬間に画面を変え、保存は裏で順番に送る（続けて押しても待たされない）
-const spWait = {};     // 枠ID|競技 → まだ送り終わっていないもの（最後に押した形だけ）
-let spChain = Promise.resolve();
 function aPutSport(id, sp, on) {
   const s = A.slots.find((x) => x.id === id);
   if (!s) return;
   const set = s.sports.filter((x) => x !== sp).concat(on ? [sp] : []);
   s.sports = set.sort((a, b) => A.sports.indexOf(a) - A.sports.indexOf(b));
 }
-// 描き直しても、表を横にずらした位置を変えない
-function aRedraw() {
+// 枠の保存の返事を画面に入れる
+function aSlotDone(slot) {
+  passSeen('slot|' + slot.id, slot.updated);
+  settled('att', () => { if (A.slots.some((x) => x.id === slot.id)) aPutSlot(slot); });
+}
+// 描き直しても、表を横にずらした位置と、担任の欄に書きかけの数・名前を残す（saved：いま保存した枠の欄は残さない）
+function aRedraw(saved) {
   if (!A || view !== 'att') return;
   const at = [...document.querySelectorAll('#aBody .scroll')].map((x) => x.scrollLeft);
+  const rows = () => [...document.querySelectorAll('[data-tslot]')];
+  const keep = {};
+  rows().forEach((r) => { if (r.dataset.tslot !== saved) keep[r.dataset.tslot] = [...r.querySelectorAll('input')].map((x) => (x.value !== x.defaultValue ? x.value : null)); });
   renderAtt();
   document.querySelectorAll('#aBody .scroll').forEach((x, i) => { x.scrollLeft = at[i] || 0; });
+  rows().forEach((r) => { const v = keep[r.dataset.tslot]; if (v) r.querySelectorAll('input').forEach((x, i) => { if (v[i] != null) x.value = v[i]; }); });
 }
 function aTapSport(id, sp) {
   const s = A.slots.find((x) => x.id === id);
   if (!s) return;
-  const key = id + '|' + sp, w = { id, sp, on: !s.sports.includes(sp) };
-  spWait[key] = w;
-  aPutSport(id, sp, w.on);
+  const on = !s.sports.includes(sp), tap = id + '|' + sp;
+  waits = waits.filter((x) => x.run || x.tap !== tap);  // まだ送っていない同じマスの分はやめて、最後の形だけ送る
+  sendLater({ key: 'slot|' + id, tap, scope: 'att', fn: 'setSlotSports', args: () => [id, sp, on], label: md(s.date) + 'の朝練（' + sp + '）',
+    apply: () => aPutSport(id, sp, on),
+    revert: () => aPutSport(id, sp, !on),
+    done: (r) => aSlotDone(r.slot) });
   aRedraw();
-  spChain = spChain.then(async () => {
-    if (spWait[key] !== w) return;  // そのあとまた押した：最後の形だけ送る
-    try {
-      const r = await api('setSlotSports', id, sp, w.on);
-      if (spWait[key] === w) delete spWait[key];
-      const now = A && A.slots.find((x) => x.id === id);
-      if (!now) return;
-      const was = now.sports.join();
-      Object.assign(now, r.slot);
-      Object.values(spWait).forEach((x) => { if (x.id === id) aPutSport(x.id, x.sp, x.on); });
-      if (now.sports.join() !== was) quietly(aRedraw);
-    } catch (e) {
-      if (spWait[key] !== w) return;
-      delete spWait[key];
-      if (A) aPutSport(id, sp, !w.on);
-      toast(sp + 'の朝練を保存できませんでした：' + errMsg(e));
-      quietly(aRedraw);
-      loadAtt();
-    }
-  });
+}
+// 変更申請の承認・却下
+function aJudge(slot, name, ok) {
+  const put = (a) => { A.atts = A.atts.filter((x) => !(x.slot === slot && x.name === name)).concat([a]); };
+  const a0 = A.atts.find((x) => x.slot === slot && x.name === name);
+  if (!a0 || !a0.req) return;
+  const s = A.slots.find((x) => x.id === slot);
+  const a1 = Object.assign({}, a0, ok ? { ans: a0.req.ans, reason: a0.req.reason, time: a0.req.time, tannin: a0.req.tannin, via: '変更（承認）' } : {}, { req: null, judge: ok ? '承認' : '却下', judgeBy: A.me.name });
+  sendLater({ key: 'judge|' + slot + '|' + name, scope: 'att', fn: 'judgeRequest', args: () => [slot, name, ok], label: name + 'さん（' + (s ? md(s.date) : '') + '）の変更申請の' + (ok ? '承認' : '却下'),
+    apply: () => put(Object.assign({}, a1)),
+    revert: () => put(a0),
+    done: (r) => settled('att', () => put(Object.assign({}, r))) });
+  toast(ok ? '承認しました' : '却下しました');
+}
+// 競技のメンバー（on＝足す・外す）とリーダー（lead＝true ならリーダーにする）
+function aMember(sport, name, on, lead) {
+  const had = (A.sportMembers[sport] || []).slice(), led = A.leaders[sport];
+  sendLater({ key: 'sport', scope: 'att', fn: lead ? 'setSportLeader' : 'setSportMember', args: () => (lead ? [sport, name] : [sport, name, on]),
+    label: sport + '：' + name + 'さん（' + (lead ? 'リーダーにする' : on ? '足す' : '外す') + '）',
+    apply() {
+      const l = (A.sportMembers[sport] || []).filter((x) => x !== name || on);
+      A.sportMembers[sport] = !on || l.includes(name) ? l : l.concat([name]);
+      if (lead) A.leaders[sport] = name;
+    },
+    revert() { A.sportMembers[sport] = had; if (lead) A.leaders[sport] = led; },
+    done: (r) => settled('att', () => { A.sportMembers = JSON.parse(JSON.stringify(r.sportMembers)); if (r.leaders) A.leaders = Object.assign({}, r.leaders); }) });
 }
 
 /* 枠を足す・直す */
@@ -3445,7 +3570,7 @@ function aOpenSlot(s) {
   $('#asPlaces').innerHTML = [...new Set(A.slots.map((x) => x.place).filter(Boolean))].map((p) => '<option value="' + esc(p) + '">').join('');
   $('#asDlg').showModal();
 }
-async function aSaveSlot(ev) {
+function aSaveSlot(ev) {
   ev.preventDefault();
   const item = { id: aEditing ? aEditing.id : '', date: $('#asDate').value, kind: $('#asKind').value, start: $('#asStart').value, end: $('#asEnd').value,
     place: $('#asPlace').value, name: $('#asName').value, memo: $('#asMemo').value };
@@ -3458,34 +3583,38 @@ async function aSaveSlot(ev) {
     const cid = newCid();
     $('#asDlg').close();
     aMonth = ymOf(item.date); aMonthAuto = false;
-    sendLater({ cid, fn: 'saveSlot', item, label: md(item.date) + ' ' + item.start + ' ' + item.kind + 'の枠', err: '', done(r) {
-      fresh.push({ at: Date.now(), slot: r.slot });
-      if (A) aAddSlot(r.slot);
-      quietly(aRedraw);
-    } });
+    sendLater({ cid, scope: 'att', fn: 'saveSlot', item, args: () => [Object.assign({ cid }, item), 0], label: md(item.date) + ' ' + item.start + ' ' + item.kind + 'の枠',
+      done: (r) => settled('att', () => aAddSlot(Object.assign({}, r.slot))) });
     toast('足しました');
     renderAtt();
     return;
   }
-  $('#asSave').disabled = true;
-  try {
-    const r = await api('saveSlot', item, aEditing.updated);
-    if (r.conflict) { $('#asMsg').textContent = 'ほかの人が先に直していました。「最新にする」を押してから直してください'; return; }
-    aAddSlot(r.slot);
-    $('#asDlg').close();
-    toast('直しました');
-    renderAtt();
-  } catch (e) { $('#asMsg').textContent = errMsg(e); } finally { $('#asSave').disabled = false; }
+  const old = aEditing, key = 'slot|' + old.id;
+  const next = { date: item.date, kind: item.kind, start: item.start.replace(/^0/, ''), end: item.end.replace(/^0/, ''), place: item.place.trim(), name: item.name.trim(), memo: item.memo.trim() };
+  const F = Object.keys(next);
+  const moved = ['date', 'kind', 'start', 'end', 'place'].some((k) => !sameVal(next[k], old[k]));
+  next.ok = A.me.core ? item.ok : moved ? false : old.ok;  // 外務局が日時・場所を直すと「確認前」に戻る（サーバーと同じ）
+  if (item.kind !== '朝練') next.sports = [];
+  const w = { key, scope: 'att', fn: 'saveSlot', seen: (A.slots.find((x) => x.id === old.id) || old).updated, args: () => [item, w.seen], label: md(old.date) + ' ' + old.start + ' ' + old.kind + 'の枠の変更',
+    apply: () => { const now = A.slots.find((x) => x.id === old.id); if (now) aAddSlot(Object.assign({}, now, next)); },
+    revert: () => aAddSlot(old),
+    // 日時・場所などが元のままなら（担任や競技だけが変わっていた）、そのまま送り直してよい
+    conflict(r) { passSeen(key, r.slot.updated); return F.every((k) => sameVal(r.slot[k], next[k])) ? false : F.every((k) => sameVal(r.slot[k], old[k])); },
+    done(r) { passSeen(key, r.slot.updated); settled('att', () => aAddSlot(Object.assign({}, r.slot))); } };
+  sendLater(w);
+  $('#asDlg').close();
+  toast('直しました');
+  aRedraw();
 }
-async function aDelSlot() {
+function aDelSlot() {
   if (!aEditing || !confirm(md(aEditing.date) + ' ' + aEditing.kind + ' の枠を取り消します。部員の答えは残ります。よいですか？')) return;
-  try {
-    await api('deleteSlot', aEditing.id);
-    A.slots = A.slots.filter((x) => x.id !== aEditing.id);
-    $('#asDlg').close();
-    toast('取り消しました');
-    renderAtt();
-  } catch (e) { $('#asMsg').textContent = errMsg(e); }
+  const s = aEditing;
+  const drop = () => { A.slots = A.slots.filter((x) => x.id !== s.id); };
+  sendLater({ key: 'slot|' + s.id, scope: 'att', fn: 'deleteSlot', args: () => [s.id], label: md(s.date) + ' ' + s.kind + 'の枠の取り消し', okErr: /見つかりません/,
+    apply: drop, revert: () => aAddSlot(s), done: () => settled('att', drop) });
+  $('#asDlg').close();
+  toast('取り消しました');
+  aRedraw();
 }
 const aCopy = (text) => (navigator.clipboard ? navigator.clipboard.writeText(text).then(() => toast('コピーしました。Slackに貼ってください'), () => toast('コピーできませんでした。文を長押しして選んでください')) : toast('コピーできませんでした。文を長押しして選んでください'));
 
@@ -3566,13 +3695,20 @@ $('#v-att').addEventListener('click', async (e) => {
     const counts = {};
     row.querySelectorAll('[data-tg]').forEach((x) => { counts[x.dataset.tg] = Number(x.value) || 0; });
     const names = row.querySelector('.atl').value.split(/[、,，\s]+/).map((x) => x.trim()).filter(Boolean);
-    t.disabled = true;
-    try { aPutSlot((await api('setTannin', t.dataset.tsave, counts, names)).slot); toast('保存しました'); } catch (er) { toast(errMsg(er)); }
-    renderAtt(); return;
+    const id = t.dataset.tsave, s = A.slots.find((x) => x.id === id);
+    const tl = [...new Set(names)].filter((n) => A.students.some((m) => m.name === n));
+    const bad = names.filter((n) => !tl.includes(n));
+    const before = { id, tn: s.tn, tl: s.tl, sw: s.sw };
+    const next = { id, tn: counts, tl, sw: (s.sw || []).filter((x) => tl.includes(x)) };
+    sendLater({ key: 'slot|' + id, scope: 'att', fn: 'setTannin', args: () => [id, counts, names], label: md(s.date) + 'の担任',
+      apply: () => aPutSlot(next), revert: () => aPutSlot(before), done: (r) => aSlotDone(r.slot) });
+    toast(bad.length ? '保存しました。名簿にない名前は入りません：' + bad.join('、') : '保存しました');
+    aRedraw(id); return;
   }
   if (t.id === 'aTanMake' || t.id === 'aTanRedo') {
     if (t.id === 'aTanRedo' && !confirm(ymLabel(aMonth) + 'の担任を、もう決まっている枠も全部組み直します。よいですか？')) return;
     t.disabled = true;
+    t.textContent = '組んでいます…';
     try {
       const r = await api('makeTannin', aMonth, t.id === 'aTanRedo');
       r.slots.forEach(aPutSlot);
@@ -3585,6 +3721,7 @@ $('#v-att').addEventListener('click', async (e) => {
     const act = t.dataset.tswap;
     if (act === 'take' && !confirm(t.dataset.from + 'さんの代わりに担任をします。よいですか？')) return;
     t.disabled = true;
+    t.textContent = '送っています…';
     try {
       aPutSlot((await api('tanninSwap', t.dataset.s, act, t.dataset.from || '')).slot);
       toast(act === 'ask' ? '代わりを募集しました。だれかが「代わる」を押すと入れかわります' : act === 'take' ? '担任を代わりました' : '募集をやめました');
@@ -3601,23 +3738,24 @@ $('#v-att').addEventListener('click', async (e) => {
   if (t.dataset.aedit) { aOpenSlot(A.slots.find((x) => x.id === t.dataset.aedit)); return; }
   if (t.id === 'aOkAll') {
     const ids = A.slots.filter((s) => ymOf(s.date) === aMonth && !s.ok && s.kind === aAdminKind()).map((s) => s.id);
-    try { const r = await api('confirmSlots', ids, true); A.slots.forEach((s) => { if (r.done.includes(s.id)) s.ok = true; }); toast(r.done.length + '件を確認済みにしました'); } catch (er) { toast(errMsg(er)); }
+    const put = (v) => A.slots.forEach((s) => { if (ids.includes(s.id)) s.ok = v; });
+    sendLater({ key: 'confirm', scope: 'att', fn: 'confirmSlots', args: () => [ids, true], label: ids.length + '件の枠の確認', apply: () => put(true), revert: () => put(false),
+      done(r) {
+        if (r.at) r.done.forEach((id) => passSeen('slot|' + id, r.at));
+        settled('att', () => A.slots.forEach((s) => { if (r.done.includes(s.id)) { s.ok = true; if (r.at) s.updated = r.at; } }));
+      } });
+    toast(ids.length + '件を確認済みにしました');
     renderAtt(); return;
   }
   if (t.dataset.judge) {
-    t.disabled = true;
-    try {
-      const a = await api('judgeRequest', t.dataset.s, t.dataset.n, t.dataset.judge === '1');
-      A.atts = A.atts.filter((x) => !(x.slot === a.slot && x.name === a.name)).concat([a]);
-      toast(t.dataset.judge === '1' ? '承認しました' : '却下しました');
-    } catch (er) { toast(errMsg(er)); }
+    aJudge(t.dataset.s, t.dataset.n, t.dataset.judge === '1');
     renderAtt(); return;
   }
   const sp = t.closest('[data-sp]');
   if (sp) { aTapSport(sp.dataset.s, sp.dataset.sp); return; }
   if (t.dataset.spdel) {
     if (!confirm(t.dataset.n + ' さんを' + t.dataset.spdel + 'から外します')) return;
-    try { const r = await api('setSportMember', t.dataset.spdel, t.dataset.n, false); A.sportMembers = r.sportMembers; } catch (er) { toast(errMsg(er)); }
+    aMember(t.dataset.spdel, t.dataset.n, false);
     renderAtt();
   }
 });
@@ -3634,15 +3772,17 @@ $('#v-att').addEventListener('input', (e) => {
   card.classList.add('dirty');
   renderAttBar();
 });
-$('#v-att').addEventListener('change', async (e) => {
+$('#v-att').addEventListener('change', (e) => {
   if (e.target.id === 'aDaySel') { aDay = e.target.value; renderAtt(); return; }
   if (e.target.dataset.splead && e.target.value) {
-    try { const r = await api('setSportLeader', e.target.dataset.splead, e.target.value); A.sportMembers = r.sportMembers; A.leaders = r.leaders; toast(e.target.value + ' さんをリーダーにしました'); } catch (er) { toast(errMsg(er)); }
+    aMember(e.target.dataset.splead, e.target.value, true, true);
+    toast(e.target.value + ' さんをリーダーにしました');
     renderAtt();
     return;
   }
   if (e.target.dataset.spadd && e.target.value) {
-    try { const r = await api('setSportMember', e.target.dataset.spadd, e.target.value, true); A.sportMembers = r.sportMembers; toast('足しました'); } catch (er) { toast(errMsg(er)); }
+    aMember(e.target.dataset.spadd, e.target.value, true);
+    toast('足しました');
     renderAtt();
   }
 });
