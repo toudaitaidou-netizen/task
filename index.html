@@ -66,7 +66,7 @@
 [hidden] { display: none !important; }
 html, body { min-height: 100%; overscroll-behavior-y: contain; }  /* 下に引いて読み込み直す動き（Android の Chrome など）を止める：送る前の答えが消えないように。最新にするのは上の「↻」 */
 body {
-  margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-ui);
+  margin: 0; padding-top: env(safe-area-inset-top, 0px); background: var(--bg); color: var(--ink); font-family: var(--font-ui);
   font-size: 15px; line-height: 1.55; -webkit-text-size-adjust: 100%;
 }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
@@ -83,7 +83,7 @@ button { cursor: pointer; }
 }
 .top-in {
   max-width: 1180px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
-  padding-block: 10px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 10px; padding-left: max(16px, calc(12px + env(safe-area-inset-left, 0px))); padding-right: max(16px, calc(12px + env(safe-area-inset-right, 0px)));
 }
 .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .brand b { font-family: var(--font-mark); font-size: 19px; letter-spacing: .04em; }
@@ -123,9 +123,9 @@ button { cursor: pointer; }
 }
 .wrap {
   max-width: 1180px; margin: 0 auto; padding-block: 14px 110px;
-  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-left: max(16px, calc(12px + env(safe-area-inset-left, 0px))); padding-right: max(16px, calc(12px + env(safe-area-inset-right, 0px)));
 }
-.demo-wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.demo-wrap { padding-left: max(16px, calc(12px + env(safe-area-inset-left, 0px))); padding-right: max(16px, calc(12px + env(safe-area-inset-right, 0px))); }
 .err { padding: 18px; border-radius: var(--r); background: var(--late-soft); }
 .mail-msg { padding: 18px; font-size: 17px; line-height: 1.7; }
 .mail-msg input[type=date] { font-size: 17px; padding: 6px; }
@@ -329,11 +329,16 @@ body.big .pv .rt { font-size: 17px; }
 
 /* 入力の窓 */
 dialog {
-  border: 0; padding: 0; border-radius: 14px; width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 32px);
+  /* 窓は、スマホの時計・切り欠き・下の操作バーをよけた中に収める（--win-h：dvh はブラウザの帯を除いた、今見えている高さ） */
+  --sv: calc(env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)); --sh: calc(env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px));
+  --win-h: calc(100vh - 32px - var(--sv));
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); margin: auto;
+  border: 0; padding: 0; border-radius: 14px; width: min(520px, calc(100vw - 24px - var(--sh))); max-height: var(--win-h);
   background: var(--surface); color: var(--ink); box-shadow: var(--shadow);
 }
+@supports (height: 100dvh) { dialog { --win-h: calc(100dvh - 32px - var(--sv)); } }
 dialog::backdrop { background: rgba(10, 15, 30, .45); }
-.dlg { display: flex; flex-direction: column; max-height: calc(100vh - 32px); }
+.dlg { display: flex; flex-direction: column; max-height: var(--win-h); }
 .dlg header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px 8px; }
 .dlg header h2 { margin: 0; font-size: 17px; }
 .dlg header h2:focus { outline: none; }
@@ -611,8 +616,48 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
   .toast { animation: up .18s ease-out; }
   @keyframes up { from { transform: translate(-50%, 8px); opacity: 0; } }
 }
+/* 指で押す画面：ボタンは高さ40px以上（指の幅）にし、画面の端から離す。新しいボタンを足したときもここに入れる */
+@media (max-width: 640px), (pointer: coarse) {
+  .boards button, .bmenu button, .tabs button, .seg2 button, .filters select, .filters .qbox input, .iconbtn, .btn, .btn.sm, .gmact .btn, .take,
+  .gbar select, .gmeetbar select, .abar2 select, .asport select, .meethead select, .gmonths button, .atan button, .kidlist button, .fold > summary, .gpc li button { min-height: 44px; }
+  .ideab, .sortbtn, .padd, .gadd, .quick button, .gchips button, .asel, .gpc h3 .gopen { min-height: 40px; padding: 6px 12px; font-size: 13px; }
+  .sortbtn { margin-block: 3px; }
+  .sum a { display: inline-flex; align-items: center; min-height: 40px; }
+  .nav, .ptog { width: 44px; height: 44px; }
+  .x { width: 44px; height: 44px; padding: 0; }
+  .dlg header { padding-right: 12px; }
+  .meethead label.chk, .fbody label.chk, .fbody label.yr { min-height: 44px; }
+  .meethead label.chk input, .fbody label.chk input { width: 20px; height: 20px; }
+  .seg label, .fbody .gfield label { min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  .tick { padding: 0 8px 0 14px; min-width: 44px; }
+  .cell { min-height: 44px; }
+  .ord button { width: 44px; height: 40px; }
+  .ax { min-width: 40px; min-height: 40px; margin-right: -10px; font-size: 17px; }
+  .achips span { display: inline-flex; align-items: center; min-height: 40px; }
+  .atrow input.atn, .atrow input.atl { min-height: 44px; }
+  .acal .achip, .aday .achip { min-height: 40px; align-items: center; }
+  .toast button { padding: 10px 6px; margin: -10px -6px; }
+  /* カレンダー：マスのどこを押してもその日が開く（タスクを押したときはそのタスク） */
+  .day { position: relative; }
+  button.dnum::after { content: ""; position: absolute; inset: 0; }
+  .day .chip, .day .more { position: relative; z-index: 1; min-height: 30px; }
+  /* 下の操作バー（戻る・ホームの線）から離す */
+  .fab { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+  .abar { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .wrap { padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
+}
+/* せまい画面・横向き：上に残すのは「部活タスク／目標／出欠」の行だけ。ほかの行も残すと画面の半分をふさぎ、下のボタンが隠れるため */
+@media (max-width: 640px), (max-height: 500px) {
+  .top, .top-in { display: contents; }
+  .brand, .tabs, .filters { --el: max(16px, calc(12px + env(safe-area-inset-left, 0px))); --er: max(16px, calc(12px + env(safe-area-inset-right, 0px))); }
+  .brand { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); padding: 8px var(--er) 8px var(--el); align-items: center; }
+  .bmenu { left: var(--el); }
+  .tabs { width: auto; margin: 10px var(--er) 0 var(--el); }
+  .filters { width: auto; padding: 10px var(--er) 0 var(--el); }
+}
+@media (max-width: 360px) { .boards button { padding: 6px 8px; font-size: 15px; } }
 /* スマホ：16pxより小さい入力欄は押すと画面が拡大されるので16pxに。月のボタンは押しやすい高さに */
-@media (max-width: 600px) { .filters select, .filters .qbox input, .gbar select { font-size: 16px; } .gmonths button { min-height: 38px; } }
+@media (max-width: 600px) { .filters select, .filters .qbox input, .gbar select { font-size: 16px; } }
 </style>
 </head>
 <body>
