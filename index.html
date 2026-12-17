@@ -9,7 +9,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Shippori+Mincho+B1:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Shippori+Mincho+B1:wght@700&display=swap" media="print" onload="this.media='all'">
 <!--
   タスク画面（AppServer.gs から開く）。台帳（専用アカウント tasktaidou のスプレッドシート）を読み書きする。
   google.script.run がないとき（手元で開いたとき・デモ）は、見本のデータで動く。
@@ -1046,7 +1046,7 @@ async function api(fn, ...args) {
     }
   }
 }
-const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'addGoalComment', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
+const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveAnswers', 'saveTeacherAnswers', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'addSport', 'tanninSwap', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'addGoalComment', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
 function api1(fn, ...args) {
   return new Promise((res, rej) => {
     if (REMOTE) {
@@ -1098,7 +1098,7 @@ function sendLater(w) {
 function pump() {
   waits.slice().forEach((w) => {
     if (running >= RUN_MAX || w.run || w.err || !waits.includes(w)) return;
-    if (waits.slice(0, waits.indexOf(w)).some((x) => x.key === w.key) || (w.after && waits.some((x) => x.cid === w.after))) return;
+    if (waits.slice(0, waits.indexOf(w)).some((x) => x.key === w.key) || (w.after && waits.some((x) => [].concat(w.after).includes(x.cid)))) return;
     w.run = true;
     running++;
     sendWait(w).catch((e) => console.warn(e)).finally(() => { w.run = false; running--; pump(); });
@@ -1147,7 +1147,7 @@ function redraw(scope) {
 // （返事だけが届かず、台帳には入っていることもあるため）
 function dropWait(w) {
   const gone = [w];
-  for (let i = 0; i < gone.length; i++) waits.forEach((x) => { if (x.after === gone[i].cid && !gone.includes(x)) gone.push(x); });
+  for (let i = 0; i < gone.length; i++) waits.forEach((x) => { if ([].concat(x.after || []).includes(gone[i].cid) && !gone.includes(x)) gone.push(x); });
   waits = waits.filter((x) => !gone.includes(x));
   gone.reverse().forEach((x) => { if (x.revert && hasScope(x.scope)) x.revert(); });
   if (hasScope(w.scope)) putWaits(w.scope, Infinity);
@@ -1193,6 +1193,7 @@ function mergeOld() {
 async function needOld() {
   if (!D || D.me.teacher || D.me.noTasks || oldDone || !['all', 'done'].includes(range)) return;
   oldDone = [];
+  toast('古い済のタスクも読み込んでいます…');
   try { oldDone = (await api('oldTasks')).tasks || []; mergeOld(); render(); } catch (e) { oldDone = null; toast('古い済のタスクを読めませんでした：' + errMsg(e)); }
 }
 function useData(data, since) {
@@ -1338,7 +1339,7 @@ function addedBy(src) {
 }
 // 親タスク（見られる範囲にあるときだけ）と子タスク
 const parentOf = (t) => (t.parent ? allTasks().find((x) => x.id === t.parent && !!x.draft === !!t.draft) || null : null);
-const kidsOf = (t) => allTasks().filter((x) => x.parent === t.id && !!x.draft === !!t.draft);
+const kidsOf = (t) => (t.draft ? D.draft : D.tasks).filter((x) => x.parent === t.id && !!x.draft === !!t.draft);
 
 /* ---------- 部品 ---------- */
 function stateCls(t) {
@@ -1373,7 +1374,7 @@ function rowHtml(t, ord, inPar, take) {
     ' aria-label="' + esc(t.task) + ' を済にする"></label>' +
     '<button type="button" class="rmain" data-id="' + esc(t.id) + '">' +
     '<span class="rt">' + dotHtml(t.dept) + '<span>' + esc(t.task) + '</span>' + (t.past ? '<span class="badge past">' + esc(t.past) + '</span>' : '') + (t.dept === PERSONAL ? '<span class="badge mine">自分だけ</span>' : '') +
-    (t.to ? '<span class="badge ext">提出物</span>' : '') + (t.status === '要確認' ? '<span class="badge check">要確認</span>' : '') + (t.wait ? '<span class="badge wait">保存中</span>' : '') +
+    (t.to ? '<span class="badge ext">提出物</span>' : '') + (t.status === '要確認' ? '<span class="badge check">要確認</span>' : '') + '' +
     (t.status === '進行中' ? '<span class="badge" style="background:var(--accent-soft);color:var(--accent)">進行中</span>' : '') + kidsBadge(ks) + '</span>' +
     '<span class="rm">' + (p ? '<span class="pn">▸ 親：' + esc(p.task) + '</span>' : '') + '<span>' + esc(placeText(t) || t.dept) + '</span><span class="own">' + esc(t.owner || '担当なし') + '</span><span>' + rel(t) + '</span>' +
     (t.to ? '<span>提出先：' + esc(t.to) + '</span>' : '') + '</span></button>' +
@@ -1816,7 +1817,6 @@ function replace(t) {
 function change(id, patch, msg, canUndo = true) {
   const t = allTasks().find((x) => x.id === nowId(id));
   if (!t) return 'error';
-  if (t.wait) { toast(WAIT_MSG); render(); return 'error'; }
   const prev = {};
   Object.keys(patch).forEach((k) => { prev[k] = t[k]; });
   saveTaskLater(t, patch, prev);
@@ -1827,7 +1827,7 @@ function change(id, patch, msg, canUndo = true) {
 function saveTaskLater(t, patch, prev) {
   const id = t.id, key = 'task|' + id;
   const put = (vals) => {
-    const now = allTasks().find((x) => x.id === id);
+    const now = allTasks().find((x) => x.id === nowId(id));
     if (!now) return;
     const v = Object.assign({}, vals);
     if ('order' in v) v.order = Number(v.order) || 0;
@@ -1840,16 +1840,17 @@ function saveTaskLater(t, patch, prev) {
   const orderOnly = Object.keys(patch).join() === 'order';
   const w = {
     key, scope: 'task', fn: 'saveTask', seen: t.updated, label: '「' + t.task.slice(0, 20) + '」の変更',
-    args: () => [id, patch, w.seen],
+    after: t.wait ? id : '',  // まだ足している途中のタスク：足し終わってから送る
+    args: () => [nowId(id), patch, w.seen],
     apply: () => put(patch),
     revert: () => put(prev),
     conflict(r) {
-      passSeen(key, r.task.updated);
+      passSeen(w.key, r.task.updated);
       settled('task', () => replace(Object.assign({}, r.task)));
       return mergeOk(r.task, patch, prev) || orderOnly;  // 並び順だけなら、そのまま上書きしてよい
     },
     done(r) {
-      passSeen(key, r.task.updated);
+      passSeen(w.key, r.task.updated);
       settled('task', () => replace(Object.assign({}, r.task)));
       if (r.note) toast(r.note);
       if (r.note || (!t.parent && ('cat' in patch || 'unit' in patch || 'dept' in patch))) load(true);  // 来年分・いっしょに動いた子を取り込む
@@ -1937,7 +1938,6 @@ function onPlaceChange(what) {
 function openEdit(id) {
   const t = allTasks().find((x) => x.id === nowId(id));
   if (!t) return;
-  if (t.wait) { toast(WAIT_MSG); return; }
   editing = t;
   // 直せないタスク（ほかの局・チームの外）は、上で「メモだけ」とわかるように
   $('#dlgTitle').textContent = t.past ? t.past + 'のタスク（見るだけ）' : !canEdit(t) ? 'タスクを見る（メモは書けます）' : t.draft ? '来年の下書きのタスクを直す' : 'タスクを直す';
@@ -2047,18 +2047,18 @@ function askDelete() {
 }
 // 2段階目：「削除する」を押したときだけ本当に消す
 function doDelete() {
-  const t = editing && (allTasks().find((x) => x.id === editing.id) || editing);
+  const t = editing && (allTasks().find((x) => x.id === nowId(editing.id)) || editing);
   if (!t) return;
   const gone = [t].concat(kidsOf(t)).map((x) => Object.assign({}, x));
-  if (gone.some((x) => x.wait)) { $('#delMsg').textContent = WAIT_MSG; return; }
   const key = 'task|' + t.id;
-  const hide = (ids) => ids.forEach(dropWaitTask);
+  const hide = (ids) => ids.forEach((id) => { dropWaitTask(id); dropWaitTask(nowId(id)); });
   const w = {
     key, scope: 'task', fn: 'deleteTask', seen: t.updated, label: '「' + t.task.slice(0, 20) + '」の削除',
-    args: () => [t.id, w.seen],
+    after: gone.filter((x) => x.wait).map((x) => x.id),
+    args: () => [nowId(t.id), w.seen],
     apply: () => hide(gone.map((x) => x.id)),
-    revert: () => gone.forEach(replace),
-    conflict(r) { passSeen(key, r.task.updated); return false; },
+    revert: () => gone.forEach((x) => replace(Object.assign({}, x, { id: nowId(x.id), parent: nowId(x.parent), wait: x.wait && !nowIds[x.id] }))),
+    conflict(r) { passSeen(w.key, r.task.updated); return false; },
     okErr: /見つかりません/,
     done(r) { settled('task', () => hide(r ? r.deleted : gone.map((x) => x.id))); },
   };
@@ -2074,7 +2074,6 @@ let addParent = null;  // 子タスクを足しているときの親（「＋ �
 function openAdd(due, parent, preset) {
   // チームのボード（新歓タスクなど）に足せるのは、そのチームの人だけ（ほかの人は見る・メモだけ）
   if (board !== 'club' && !inMyTeam(board)) { toast(teamLabel(board) + 'を足せるのは' + board + 'の人だけです'); return; }
-  if (parent && parent.wait) { toast(WAIT_MSG); return; }
   editing = null;
   addParent = parent || null;
   $('#dlgTitle').textContent = parent ? '「' + parent.task.slice(0, 20) + '」の子タスクを足す' : which === 'draft' ? '来年の下書きに足す' : 'タスクを足す';
@@ -2144,18 +2143,20 @@ function openDlg(d) { if (!d.open) d.showModal(); d.querySelector("h2").focus();
 // 足したタスクをすぐ画面に出し、裏で台帳に保存する。戻り値は画面に出した仮のタスク（番号は保存が終わると付く）
 function addTaskNow(item) {
   const cid = newCid();
-  const p = item.parent ? allTasks().find((x) => x.id === item.parent) : null;
+  const p = item.parent ? allTasks().find((x) => x.id === nowId(item.parent)) : null;
   const head = item.draft ? null : D.members.find((m) => m.head && m.dept === item.dept);  // 担当を空にすると局長に入る（サーバーの headOf_ と同じ）
   const task = {
     id: cid, wait: true, dept: item.dept, task: item.task.slice(0, 100), due: item.due || '', owner: item.dept === PERSONAL ? D.me.name : item.owner || (head ? head.name : ''),
     status: '未着手', parent: item.parent || '', kind: item.yearly ? '毎年' : '今年だけ', to: '', memo: item.memo || '', updated: 0, source: 'タスク画面（' + D.me.name + '）',
     draft: !!item.draft, order: 0, unit: p ? p.unit || '' : item.unit || '', cat: p ? p.cat || '' : item.cat || '',
   };
-  sendLater({ cid, scope: 'task', fn: 'addTask', args: () => [Object.assign({ cid }, item)], label: '「' + task.task.slice(0, 20) + '」',
-    apply: () => replace(task),
+  sendLater({ cid, scope: 'task', fn: 'addTask', after: p && p.wait ? p.id : '', args: () => [Object.assign({ cid }, item, { parent: nowId(item.parent || '') })], label: '「' + task.task.slice(0, 20) + '」',
+    apply: () => replace(Object.assign({}, task, { parent: nowId(task.parent) })),
     revert: () => dropWaitTask(cid),
     done(r) {
       nowIds[cid] = r.task.id;
+      // 足している間に直した・消した分を、台帳の番号で続けて送る
+      waits.forEach((x) => { if (x.key === 'task|' + cid) { x.key = 'task|' + r.task.id; x.seen = r.task.updated; } });
       settled('task', () => { dropWaitTask(cid); replace(Object.assign({}, r.task)); });
       if (r.note) { toast(r.note); load(true); }  // 来年分が足されたのを取り込む
     } });
@@ -2197,7 +2198,7 @@ async function submitForm(e) {
         $('#fTask').value = '';
         $('#fOwner').value = '';
         $('#fMsg').textContent = '足しました：' + task.slice(0, 20) + (t.owner && !item.owner ? '（担当：' + t.owner + '）' : '') +
-          '。続けて次の子タスクを入れるか、「やめる」で閉じます（子は今 ' + kidsOf(addParent).length + '件）';
+          '。続けて次の子タスクを入れるか、「やめる」で閉じます（子は今 ' + kidsOf(allTasks().find((x) => x.id === nowId(addParent.id)) || addParent).length + '件）';
         $('#fTask').focus();
         return;
       }
@@ -2235,7 +2236,6 @@ function moveTask(id, dir) {
   const o = vis[vis.indexOf(t) + dir];
   if (!o) return;
   const full = pool().filter((x) => x.due === t.due).sort(cmp);
-  if (full.some((x) => x.wait)) { toast(WAIT_MSG); return; }
   const a = full.indexOf(t), b = full.indexOf(o);
   full[a] = o; full[b] = t;
   full.forEach((x, n) => { if (x.order !== n + 1) saveTaskLater(x, { order: String(n + 1) }, { order: x.order }); });
@@ -2340,7 +2340,7 @@ $('#mineUnit').onchange = (e) => { store.set('mineUnit:' + board, e.target.value
 let qWasOn = false;
 $('#q').addEventListener('input', () => { const on = !!qWords().length; render(); if (on !== qWasOn) window.scrollTo(0, 0); qWasOn = on; });
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; qWasOn = false; render(); } });
-$('#reload').onclick = () => { if (!$('#aBar')) { location.reload(); return; } load().then((ok) => { if (!ok) return; return Promise.resolve(G ? loadGoals() : null).then(() => (A ? loadAtt() : null)).then(() => toast('最新にしました')); }); };
+$('#reload').onclick = () => { if (!$('#aBar')) { location.reload(); return; } Promise.all([load(), G ? loadGoals() : null, A ? loadAtt() : null]).then(([ok]) => { if (ok) toast('最新にしました'); }); };
 const step = (n) => {
   if (mode === 'month') month = new Date(month.getFullYear(), month.getMonth() + n, 1, 12);
   else wk = add(wk, 28 * n);
@@ -2496,7 +2496,7 @@ const gMonName = (m) => (m === 13 ? G_LAST : m + '月');
 const gSort = (a, b) => (a.level === '月' && b.level === '月' ? gMonthNo(a) - gMonthNo(b) : 0) || (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id);
 const gKids = (id) => G.goals.filter((x) => x.parent === id).sort(gSort);
 const gComs = (id) => G.comments.filter((c) => c.goal === id).sort((a, b) => a.at - b.at);
-const gById = (id) => G.goals.find((x) => x.id === id);
+const gById = (id) => G.goals.find((x) => x.id === nowId(id));
 // 振り返りが「まだ」：その年の、もう終わった月で振り返りが空（今月の分はまだ書かなくてよい）
 function gReviewLate(g) {
   if (g.level !== '月' || g.title === G_LAST || String(g.review || '').trim()) return false;
@@ -2656,7 +2656,6 @@ function gMonthHtml(name) {
 
 /* 書く・直すの窓 */
 function gOpenEdit(g, spec) {
-  if (g && g.wait) { toast(WAIT_MSG); return; }
   if (spec && spec.parent) spec = Object.assign({}, spec, { parent: nowId(spec.parent) });
   gEditing = g || null;
   gNew = g ? null : spec;
@@ -2728,17 +2727,19 @@ function gPut(g) {
 const gDrop = (ids) => { G.goals = G.goals.filter((x) => !ids.includes(x.id)); };
 // 直す：すぐ画面を変えて、裏で保存する（変えた欄だけ送る）
 function gSaveLater(g, item) {
+  g = gById(g.id) || g;
   const key = 'goal|' + g.id, prev = {}, patch = {};
   ['title', 'body', 'review'].forEach((k) => { if (item[k] != null && !sameVal(item[k], g[k])) { patch[k] = item[k]; prev[k] = g[k]; } });
   if (!Object.keys(patch).length) return;
   const put = (v) => { const now = gById(g.id); if (now) gPut(Object.assign({}, now, v)); };
   const w = {
     key, scope: 'goal', fn: 'saveGoal', seen: (gById(g.id) || g).updated, label: '目標「' + g.body.slice(0, 20) + '」の変更',
-    args: () => [Object.assign({ id: g.id }, patch), w.seen],
+    after: g.wait ? g.id : '',
+    args: () => [Object.assign({ id: nowId(g.id) }, patch), w.seen],
     apply: () => put(patch),
     revert: () => put(prev),
-    conflict(r) { passSeen(key, r.goal.updated); settled('goal', () => gPut(Object.assign({}, r.goal))); return mergeOk(r.goal, patch, prev); },
-    done(r) { passSeen(key, r.goal.updated); settled('goal', () => gPut(Object.assign({}, r.goal))); },
+    conflict(r) { passSeen(w.key, r.goal.updated); settled('goal', () => gPut(Object.assign({}, r.goal))); return mergeOk(r.goal, patch, prev); },
+    done(r) { passSeen(w.key, r.goal.updated); settled('goal', () => gPut(Object.assign({}, r.goal))); },
   };
   sendLater(w);
 }
@@ -2757,25 +2758,26 @@ function gAddNow(item) {
     revert: () => gDrop([cid]),
     done(r) {
       nowIds[cid] = r.goal.id;
+      waits.forEach((x) => { if (x.key === 'goal|' + cid) { x.key = 'goal|' + r.goal.id; x.seen = r.goal.updated; } });
       settled('goal', () => { gDrop([cid]); gPut(Object.assign({}, r.goal)); });
     } });
   return g;
 }
 // 削除：1回目で「本当に？」に変わり、2回目で消す（下の段もいっしょ）
 function gDelete() {
-  const g = gEditing;
+  const g = gEditing && (gById(gEditing.id) || gEditing);
   if (!g) return;
   const n = (function count(id) { return gKids(id).reduce((a, k) => a + 1 + count(k.id), 0); })(g.id);
   if (!gDelArm) { gDelArm = true; $('#gDel').textContent = n ? '本当に削除（下の ' + n + '件も）' : '本当に削除'; return; }
   const ids = [g.id];
   for (let i = 0; i < ids.length; i++) gKids(ids[i]).forEach((k) => ids.push(k.id));
   const gone = ids.map(gById).filter(Boolean);
-  if (gone.some((x) => x.wait)) { $('#gMsg').textContent = WAIT_MSG; return; }
-  sendLater({ key: 'goal|' + g.id, scope: 'goal', fn: 'deleteGoal', args: () => [g.id], label: '目標「' + g.body.slice(0, 20) + '」の削除',
-    apply: () => gDrop(ids),
-    revert: () => gone.forEach(gPut),
+  const hide = () => gDrop(ids.concat(ids.map(nowId)));
+  sendLater({ key: 'goal|' + g.id, scope: 'goal', fn: 'deleteGoal', after: gone.filter((x) => x.wait).map((x) => x.id), args: () => [nowId(g.id)], label: '目標「' + g.body.slice(0, 20) + '」の削除',
+    apply: hide,
+    revert: () => gone.forEach((x) => gPut(Object.assign({}, x, { id: nowId(x.id), parent: nowId(x.parent), wait: x.wait && !nowIds[x.id] }))),
     okErr: /見つかりません/,
-    done(r) { settled('goal', () => gDrop(r ? r.deleted : ids)); } });
+    done(r) { settled('goal', () => { hide(); if (r) gDrop(r.deleted); }); } });
   $('#gDlg').close();
   renderGoal();
   toast('削除しました' + (n ? '（下の段 ' + n + '件も）' : ''));
@@ -2878,7 +2880,6 @@ document.addEventListener('change', (e) => {
 function gOpenView(id) {
   const g = gById(nowId(id));
   if (!g) return;
-  if (g.wait) { toast(WAIT_MSG); return; }
   gViewing = g;
   const mine = gIsMine(g);
   $('#gvTitle').textContent = (g.owner === G.me.name ? '' : g.owner + 'さんの') + (g.level === '月' ? g.title + 'の行動' : g.level === '時期' ? g.title + 'の目標' : gLabel(g.level));
@@ -2894,7 +2895,7 @@ function gOpenView(id) {
 }
 function gComsRender() {
   const g = gViewing;
-  const cs = gComs(g.id);
+  const cs = gComs(nowId(g.id));
   const students = new Set(G.people.map((p) => p.name));
   $('#gvComs').innerHTML = cs.map((c) => '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
     (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + '</span></div><p>' + esc(c.text) + '</p></div>').join('');
@@ -2907,10 +2908,10 @@ function gSend() {
   const text = $('#gvNew').value.trim();
   if (!text) { $('#gvMsg').textContent = 'コメントを入れてください'; $('#gvNew').focus(); return; }
   const cid = newCid(), g = gViewing;
-  const c = { at: Date.now(), goal: g.id, owner: g.owner, by: G.me.name, text, wait: cid };
+  const c = { at: Date.now(), goal: nowId(g.id), owner: g.owner, by: G.me.name, text, wait: cid };
   const drop = () => { G.comments = G.comments.filter((x) => x.wait !== cid); };
-  sendLater({ cid, key: 'com|' + g.id, scope: 'goal', fn: 'addGoalComment', args: () => [g.id, text, cid], label: 'コメント「' + text.slice(0, 20) + '」',
-    apply: () => { drop(); G.comments.push(c); },
+  sendLater({ cid, key: 'com|' + g.id, scope: 'goal', fn: 'addGoalComment', after: (gById(g.id) || g).wait ? g.id : '', args: () => [nowId(g.id), text, cid], label: 'コメント「' + text.slice(0, 20) + '」',
+    apply: () => { drop(); G.comments.push(Object.assign({}, c, { goal: nowId(c.goal) })); },
     revert: drop,
     done(r) {
       const n = r.comment;
@@ -2928,7 +2929,6 @@ function gSaveReview(id) {
   const ta = document.getElementById('gr-' + id);
   const g = gById(nowId(id));
   if (!g || !ta) return;
-  if (g.wait) { toast(WAIT_MSG); return; }
   gSaveLater(g, { review: ta.value.trim() });
   delete gRevDraft[id];
   renderGoal();
@@ -3208,11 +3208,13 @@ function renderAttBar() {
   $('#aBarN').textContent = n + '件 まだ送っていません';
   $('#aSend2').textContent = 'まだ送っていない答え（' + n + '件）を送る';
   // 送る前の答えをスマホに残す：読み込み直し・アプリの切りかえで画面が作り直されても消えないように
-  if (REMOTE) store.set('adraft', n ? { u: auth.u, k: auth.k, at: Date.now(), d: aDraft } : null);
+  // （送っている途中の分も、届いたとわかるまで残す）
+  const keep = Object.assign({}, ...waits.map((w) => w.sending || {}), aDraft);
+  if (REMOTE) store.set('adraft', Object.keys(keep).length ? { u: auth.u, k: auth.k, at: Date.now(), d: keep } : null);
 }
 // 残しておいた送る前の答えを戻す（同じ人・2日以内・まだある枠だけ）
 function aRestoreDraft() {
-  if (!REMOTE || Object.keys(aDraft).length) return;
+  if (!REMOTE || Object.keys(aDraft).length || waits.some((w) => w.sending)) return;
   const c = store.get('adraft', null);
   if (!c || c.u !== auth.u || c.k !== auth.k || !c.d || Date.now() - c.at > 2 * 864e5) return;
   Object.keys(c.d).forEach((id) => { if (A.slots.some((x) => x.id === id)) aDraft[id] = c.d[id]; });
@@ -3224,37 +3226,62 @@ function aSetDraft(id, patch) {
   aDraft[id] = Object.assign(base, patch);
   delete aErr[id];
 }
-async function aSend() {
-  const ids = Object.keys(aDraft);
-  if (!ids.length) return;
-  const btn = $('#aSend');
-  if (btn.disabled) return;  // 下の帯と一覧の下のボタン、どちらから押しても1回だけ送る
-  btn.disabled = $('#aSend2').disabled = true;
-  const label = btn.textContent;
-  btn.textContent = '送っています…';
-  const sentAs = {};
-  ids.forEach((id) => { sentAs[id] = JSON.stringify(aDraft[id]); });
-  const sentOk = (id) => { if (JSON.stringify(aDraft[id]) === sentAs[id]) delete aDraft[id]; };  // 送っている間に直した答えは残す
-  try {
-    if (A.me.teacher) {
-      const r = await api('saveTeacherAnswers', ids.map((id) => Object.assign({ slot: id }, aDraft[id])));
-      r.saved.forEach((t) => { A.teacherAtts = A.teacherAtts.filter((x) => !(x.slot === t.slot && x.name === t.name)).concat([t]); sentOk(t.slot); });
-      toast('送りました（' + r.saved.length + '件）');
-    } else {
-      const r = await api('saveAnswers', ids.map((id) => Object.assign({ slot: id }, aDraft[id])));
-      r.saved.forEach((a) => { A.atts = A.atts.filter((x) => !(x.slot === a.slot && x.name === a.name)).concat([a]); sentOk(a.slot); });
-      aErr = {};
-      r.errors.forEach((e) => { aErr[e.slot] = e.msg; });
-      const req = r.saved.filter((a) => a.req).length;
-      toast(r.errors.length ? r.errors.length + '件は送れませんでした。赤い字を見てください' : '送りました（' + r.saved.length + '件）' + (req ? '。うち' + req + '件は変更申請です' : ''));
+// 押したらすぐ画面を変えて、裏で送る。届いたのを確かめてから「送りました」と出す。届かなければ答えは消さずに残す
+function aSend() {
+  if (!Object.keys(aDraft).length) return;
+  const teacher = A.me.teacher, send = {}, olds = {}, next = {};
+  aErr = {};
+  Object.keys(aDraft).forEach((id) => {
+    const s = A.slots.find((x) => x.id === id), d = aDraft[id];
+    if (!s) { delete aDraft[id]; return; }  // 取り消された枠
+    const old = teacher ? aTMine(id) : aMine(id);
+    if (teacher) next[id] = { slot: id, name: A.me.name, ans: d.ans, memo: d.memo || '' };
+    else {
+      const msg = aCheck(s, d, old);
+      if (msg) { aErr[id] = msg; return; }
+      next[id] = aNext(s, d, old);
     }
-  } catch (e) {
-    toast('送れませんでした：' + errMsg(e));
-  } finally {
-    btn.disabled = $('#aSend2').disabled = false;
-    btn.textContent = label;
-    renderAtt();
-  }
+    send[id] = Object.assign({}, d);
+    olds[id] = old;
+    delete aDraft[id];
+  });
+  const ids = Object.keys(send), bad = Object.keys(aErr).length;
+  if (!ids.length) { renderAtt(); if (bad) toast(bad + '件は送れませんでした。赤い字を見てください'); return; }
+  const list = teacher ? 'teacherAtts' : 'atts';
+  const put = (id, a) => { A[list] = A[list].filter((x) => !(x.slot === id && x.name === A.me.name)).concat(a ? [Object.assign({}, a)] : []); };
+  const back = (id) => { put(id, olds[id]); if (!aDraft[id]) aDraft[id] = send[id]; };  // 送る前の答えに戻す（送っている間に直していれば、直した方を残す）
+  toast('送っています…');
+  sendLater({
+    key: 'ans', scope: 'att', fn: teacher ? 'saveTeacherAnswers' : 'saveAnswers', sending: send, label: '出欠の答え（' + ids.length + '件）',
+    args: () => [ids.map((id) => Object.assign({ slot: id }, send[id]))],
+    apply: () => ids.forEach((id) => put(id, next[id])),
+    revert: () => { ids.forEach(back); renderAttBar(); },
+    done(r) {
+      const errs = r.errors || [];
+      settled('att', () => r.saved.forEach((a) => put(a.slot, a)));
+      errs.forEach((e) => { if (!send[e.slot]) return; back(e.slot); aErr[e.slot] = e.msg; });
+      renderAttBar();
+      const req = r.saved.filter((a) => a.req).length, n = errs.length + bad;
+      toast(n ? (r.saved.length ? r.saved.length + '件は送りました。' : '') + n + '件は送れませんでした。赤い字を見てください' : '送りました（' + r.saved.length + '件）' + (req ? '。うち' + req + '件は変更申請です' : ''));
+    },
+  });
+  renderAtt();
+}
+// 送る前に、足りないものをその場で知らせる（サーバーの checkAnswer_ と同じ決まり）
+function aCheck(s, d, old) {
+  const need = s.kind === '正規練' ? aNeed(s, A.me.name) : true, tanOnly = aCand(s, A.me.name) && !need;
+  if (!d.ans) return (old && (old.ans || old.req)) || (tanOnly && d.tannin) ? '' : tanOnly ? '担任ができるかを選んでください' : '答えを選んでください';
+  if (!AOK.includes(d.ans) && s.kind !== '朝練' && !String(d.reason || '').trim()) return '理由を書いてください';
+  if ((d.ans === '遅刻' || d.ans === '早退') && !/^\d{1,2}:\d{2}/.test(d.time || '')) return (d.ans === '遅刻' ? '来られる' : '出る') + '時刻を入れてください';
+  return '';
+}
+// 送ったあとの形（返事が来るまで画面に出す分。サーバーの saveAnswers と同じ決まり）
+function aNext(s, d, old) {
+  const a = Object.assign({ slot: s.id, name: A.me.name, ans: '', reason: '', time: '', tannin: '', via: '', req: null, judge: '', judgeBy: '', roll: '', rollBy: '' }, old);
+  if (!d.ans && old && (old.ans || old.req)) return Object.assign(a, { ans: '', reason: '', time: '', req: null, judge: '', judgeBy: '', via: '取り消し' });
+  const v = { ans: d.ans || '', reason: AOK.includes(d.ans) || s.kind === '朝練' ? '' : d.reason || '', time: d.ans === '遅刻' || d.ans === '早退' ? String(d.time).replace(/^0/, '') : '', tannin: aCand(s, A.me.name) ? d.tannin || '' : '' };
+  if (s.phase === 'change' && a.ans) return Object.assign(a, { req: Object.assign({ at: Date.now() }, v), judge: '待ち', judgeBy: '' });
+  return Object.assign(a, v, { req: null, judge: '', via: s.phase === 'open' ? '事前' : s.phase === 'today' ? '当日連絡' : '締め切り後' });
 }
 
 /* カレンダー */
@@ -3764,6 +3791,14 @@ $('#v-att').addEventListener('click', async (e) => {
   if (t.id === 'aTanCopy') { aCopy(aTanninText()); return; }
   if (t.dataset.tswap) {
     const act = t.dataset.tswap;
+    if (act !== 'take') {  // 自分の募集を出す・やめる：すぐ画面に出す
+      const id = t.dataset.s, s0 = A.slots.find((x) => x.id === id), was = s0.sw || [];
+      const sw = was.filter((x) => x !== A.me.name).concat(act === 'ask' ? [A.me.name] : []);
+      sendLater({ key: 'slot|' + id, scope: 'att', fn: 'tanninSwap', args: () => [id, act, ''], label: md(s0.date) + 'の担任の代わりの募集' + (act === 'ask' ? '' : 'をやめる'),
+        apply: () => aPutSlot({ id, sw }), revert: () => aPutSlot({ id, sw: was }), done: (r) => aSlotDone(r.slot) });
+      toast(act === 'ask' ? '代わりを募集しました。だれかが「代わる」を押すと入れかわります' : '募集をやめました');
+      renderAtt(); return;
+    }
     if (act === 'take' && !confirm(t.dataset.from + 'さんの代わりに担任をします。よいですか？')) return;
     t.disabled = true;
     t.textContent = '送っています…';
@@ -3775,9 +3810,15 @@ $('#v-att').addEventListener('click', async (e) => {
   }
   if (t.id === 'aAddSlot') { aOpenSlot(null); return; }
   if (t.id === 'aAddSport') {
-    const name = (prompt('新しい競技の名前（例：団体実戦）') || '').trim();
+    const name = (prompt('新しい競技の名前（例：団体実戦）') || '').normalize('NFKC').trim().replace(/[、,，]/g, '');
     if (!name) return;
-    try { const r = await api('addSport', name); A.sports = r.sports; A.sportMembers = r.sportMembers; toast('「' + name + '」を足しました。人を足してください'); } catch (er) { toast(errMsg(er)); }
+    if (name.length > 20) { toast('競技の名前は20字までにしてください'); return; }
+    if (A.sports.includes(name)) { toast('「' + name + '」はもうあります'); return; }
+    sendLater({ key: 'sport', scope: 'att', fn: 'addSport', args: () => [name], label: '競技「' + name + '」', okErr: /もうあります/,
+      apply() { if (!A.sports.includes(name)) A.sports = A.sports.concat([name]); if (!A.sportMembers[name]) A.sportMembers[name] = []; },
+      revert() { A.sports = A.sports.filter((x) => x !== name); },
+      done: (r) => settled('att', () => { if (r) { A.sports = r.sports.slice(); A.sportMembers = JSON.parse(JSON.stringify(r.sportMembers)); } else if (!A.sports.includes(name)) A.sports = A.sports.concat([name]); }) });
+    toast('「' + name + '」を足しました。人を足してください');
     renderAtt(); return;
   }
   if (t.dataset.aedit) { aOpenSlot(A.slots.find((x) => x.id === t.dataset.aedit)); return; }
