@@ -442,6 +442,14 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gadds { display: flex; flex-wrap: wrap; gap: 6px; }
 .gempty { color: var(--muted); font-size: 13px; padding: 6px 4px; margin: 0; }
 .gnow { outline: 2px solid var(--late); outline-offset: 2px; }
+/* 週の目標：使いたい人だけ。閉じていれば1行 */
+.gweek { margin: 4px 0 12px; } .gweek > summary { cursor: pointer; padding: 11px 4px; font-size: 13.5px; color: var(--muted); } .gweek > summary b { color: var(--ink); }
+.gweek ul { margin: 0; padding: 0; list-style: none; }
+.gwk { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.gwk .wl { flex: none; width: 74px; font-size: 12.5px; color: var(--muted); } .gwk.now .wl { color: var(--accent); font-weight: 700; }
+.gwk input[type=text] { flex: 1; min-width: 0; padding: 8px 10px; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 16px; }
+.gwk .ck { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; } .gwk .ck input { width: 22px; height: 22px; }
+.gwk .wt { overflow-wrap: anywhere; min-width: 0; } .gwk .wd { flex: none; font-size: 12px; font-weight: 700; color: var(--accent); }
 /* みんなの一覧 */
 .gppl { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 0 0 18px; }
 .gp { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
@@ -2436,7 +2444,7 @@ document.addEventListener('drop', (e) => {
 });
 
 // ほかの人の変更を取り込む：画面に戻ってきたとき・2分ごと（入力中は待つ）
-const busy = () => (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.grd) || $('#dlg').open || $('#dayDlg').open || $('#delDlg').open || $('#gDlg').open || $('#gvDlg').open;
+const busy = () => (document.activeElement && document.activeElement.dataset && (document.activeElement.dataset.grd || document.activeElement.dataset.gwt)) || $('#dlg').open || $('#dayDlg').open || $('#delDlg').open || $('#gDlg').open || $('#gvDlg').open;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - lastLoad > 60000 && !busy()) load(true);
 });
@@ -2659,8 +2667,78 @@ function gMonthHtml(name) {
         : '<p class="grv' + (gReviewLate(g) ? ' miss' : '') + '">' + (String(g.review || '').trim() ? '振り返り：' + esc(g.review) : gReviewLate(g) ? '振り返りまだ' : '振り返りはまだ（月が終わってから）') + '</p>' +
           '<div class="gmact"><button type="button" class="btn" data-gview="' + esc(g.id) + '">💬 コメント ' + cs + '</button></div>') + '</div>';
   }).join('') : '<div class="empty">' + gMonName(gMonth) + 'の行動はまだありません。' + (mine ? '「つながり」で年間目標か時期の目標の下に「＋ 月の行動」で足せます。' : '') + '</div>';
-  return '<h2 class="gwhoh">' + esc(name) + (mine ? '（自分）' : '') + '<small>' + G.year + '年・月ごとの行動と振り返り</small></h2><div class="gmonths" role="group" aria-label="月">' + btns + '</div>' + rows;
+  return '<h2 class="gwhoh">' + esc(name) + (mine ? '（自分）' : '') + '<small>' + G.year + '年・月ごとの行動と振り返り</small></h2><div class="gmonths" role="group" aria-label="月">' + btns + '</div>' + rows + gWeekHtml(name, mine);
 }
+
+/* 週の目標（使いたい人だけ）：「月ごと」の下に閉じて置く。1人・1か月で1行（段「週」、中身は「1週：…」「2週✓：…」）。
+   書いていない人の分は、ほかの人の画面には何も出さない。「振り返りまだ」にも数えない */
+const gWeekDraft = {};  // 書きかけ（年|月 → {週: 文}）
+const gWeekOf = (name, m) => G.goals.find((g) => g.level === '週' && g.owner === name && gMonthNo(g) === m);
+function gWeekRead(g) {
+  const out = {};
+  String((g && g.body) || '').split('\n').forEach((l) => { const m = l.match(/^([1-5])週(✓?)：(.+)$/); if (m) out[m[1]] = { t: m[3], d: !!m[2] }; });
+  return out;
+}
+const gWeekText = (w) => Object.keys(w).filter((k) => w[k].t).sort().map((k) => k + '週' + (w[k].d ? '✓' : '') + '：' + w[k].t).join('\n');
+// その月の週：1〜7日、8〜14日…、29日〜月末（28日までの月は4つ）
+function gWeeks(m) {
+  const last = new Date(G.year, m, 0).getDate();
+  const [y, tm, td] = D.today.split('-').map(Number);
+  return [1, 2, 3, 4, 5].filter((n) => n * 7 - 6 <= last).map((n) => {
+    const a = n * 7 - 6, b = Math.min(n * 7, last);
+    return { n, label: a === b ? a + '日' : a + '〜' + b + '日', now: y === G.year && tm === m && td >= a && td <= b };
+  });
+}
+const gWeekCount = (w) => { const l = Object.values(w); return l.filter((x) => x.d).length + '/' + l.length + ' できた'; };
+// 見るだけの形（人の分・去年の分・振り返り会）。書いていなければ何も出さない
+function gWeekView(name, m) {
+  const w = gWeekRead(gWeekOf(name, m));
+  if (!Object.keys(w).length) return '';
+  return '<details class="gweek"><summary><b>週の目標</b>　' + gWeekCount(w) + '</summary><ul>' + gWeeks(m).filter((x) => w[x.n]).map((x) =>
+    '<li class="gwk' + (x.now ? ' now' : '') + '"><span class="wl">' + x.label + '</span><span class="wt">' + esc(w[x.n].t) + '</span>' + (w[x.n].d ? '<span class="wd">✓ できた</span>' : '') + '</li>').join('') + '</ul></details>';
+}
+function gWeekHtml(name, mine) {
+  if (gMonth > 12) return '';
+  if (!mine || G.year !== G.nowYear) return gWeekView(name, gMonth);
+  const w = gWeekRead(gWeekOf(name, gMonth));
+  const has = Object.keys(w).length;
+  const dr = gWeekDraft[G.year + '|' + gMonth] || {};
+  // 書いた月は開いておく。自分で開け閉めしたら、それを覚える
+  const set = store.get('gWeekOpen', null);
+  const open = Object.keys(dr).length || (set == null ? has : set);
+  return '<details class="gweek" data-gweek' + (open ? ' open' : '') + '><summary>' + (has ? '<b>週の目標</b>　' + gWeekCount(w) : '＋ 週の目標（使いたい人だけ）') + '</summary>' +
+    gWeeks(gMonth).map((x) => {
+      const v = w[x.n] || { t: '', d: false };
+      return '<div class="gwk' + (x.now ? ' now' : '') + '"><span class="wl">' + x.label + '</span><input type="text" data-gwt="' + x.n + '" maxlength="60" aria-label="' + x.label + 'の目標" value="' + esc(x.n in dr ? dr[x.n] : v.t) + '">' +
+        '<label class="ck"><input type="checkbox" data-gwd="' + x.n + '" aria-label="' + x.label + '：できた"' + (v.d ? ' checked' : '') + '></label></div>';
+    }).join('') + '<div class="gmact"><button type="button" class="btn primary" data-gwsave>週の目標を保存</button><span class="grv" style="margin:0">右の□は、できたら押す</span></div></details>';
+}
+function gSaveWeek(ticked) {
+  const g = gWeekOf(G.me.name, gMonth);
+  const w = {};
+  document.querySelectorAll('[data-gweek] [data-gwt]').forEach((el) => {
+    const t = el.value.replace(/\s+/g, ' ').trim();
+    if (t) w[el.dataset.gwt] = { t, d: document.querySelector('[data-gwd="' + el.dataset.gwt + '"]').checked };
+  });
+  const body = gWeekText(w);
+  if (ticked && !w[ticked]) { toast('先に、その週の目標を書いてください'); renderGoal(); return; }
+  delete gWeekDraft[G.year + '|' + gMonth];
+  if (g) gSaveLater(g, { body });
+  else if (body) gAddNow({ level: '週', title: gMonth + '月', body });
+  else { toast('週の目標を書いてください'); return; }
+  renderGoal();
+  toast('週の目標を保存しました');
+}
+document.addEventListener('input', (e) => {
+  const n = e.target.dataset && e.target.dataset.gwt;
+  if (n) (gWeekDraft[G.year + '|' + gMonth] = gWeekDraft[G.year + '|' + gMonth] || {})[n] = e.target.value;
+});
+document.addEventListener('change', (e) => { const n = e.target.dataset && e.target.dataset.gwd; if (n) gSaveWeek(n); });
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-gwsave]')) { gSaveWeek(); return; }
+  const s = e.target.closest('[data-gweek] > summary');
+  if (s) store.set('gWeekOpen', !s.parentNode.open);
+});
 
 /* 書く・直すの窓 */
 function gOpenEdit(g, spec) {
@@ -2840,7 +2918,7 @@ function gMeetCard(p) {
     '<button type="button" class="gopen" data-gwho="' + esc(p.name) + '">木を見る</button></h3>' +
     (ideal ? '<p class="gideal1">理想：' + esc(ideal.body) + '</p>' : '') +
     '<h4>' + G.year + '年の目標</h4>' + list(yearG, false) +
-    '<h4>' + gMonth + '月の行動と振り返り</h4>' + list(now, true) +
+    '<h4>' + gMonth + '月の行動と振り返り</h4>' + list(now, true) + gWeekView(p.name, gMonth) +
     (gMonth < 12 ? '<h4>' + (gMonth + 1) + '月にやること</h4>' + list(next, false) : '') + '</article>';
 }
 function gMeetHtml() {
@@ -4181,6 +4259,7 @@ const demo = (() => {
         return { goal: g };
       }
       if (item.level === '理想') { const had = goals.find((x) => x.owner === me.name && x.level === '理想'); if (had) { had.body = item.body; return { goal: had }; } }
+      if (item.level === '週') { const had = goals.find((x) => x.owner === me.name && x.level === '週' && x.title === item.title); if (had) { had.body = item.body; had.updated = Date.now(); return { goal: had }; } }
       const par = goals.find((x) => x.id === item.parent);
       return { goal: gAddD(me.name, item.level, par, item.field, item.title, item.body, item.review) };
     },
