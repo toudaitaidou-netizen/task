@@ -278,6 +278,8 @@ body.big .meet .lgroup h3 { font-size: 17px; }
 #fCatNew { margin-top: 6px; }
 /* フォルダ（部局 → カテゴリ → 親タスク → タスク） */
 .fold { margin-bottom: 14px; }
+.arule { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); } .arule > summary { cursor: pointer; padding: 10px 0; } .arule .lead { margin: 4px 0 0; }
+.aelse { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; font-size: 14px; }
 .fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r); font-weight: 700; font-size: 15px; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary::before { content: '▶'; font-size: 11px; color: var(--muted); }
@@ -780,6 +782,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
         <button type="button" data-gmode="tree" aria-pressed="true">つながり</button>
         <button type="button" data-gmode="month" aria-pressed="false">月ごと（振り返り）</button>
       </div>
+      <button type="button" class="iconbtn" id="gMeetBtn" hidden></button>
       <label for="gYear" class="sr">年</label>
       <select id="gYear" hidden></select>
     </div>
@@ -2556,6 +2559,11 @@ function renderGoal() {
     byKi[k].map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + (p.name === G.me.name ? '（自分）' : '') + '</option>').join('') + '</optgroup>').join('');
   $('#gWho').value = gWho || '';
   $('#gModeSeg').hidden = !gWho || gWho === G_MEET;
+  // 振り返り会への入口（一覧には大きいボタンがあるので出さない）。振り返り会の中では、自分の目標へ戻るボタンになる
+  const back = gWho === G_MEET;
+  $('#gMeetBtn').hidden = !gWho || (back && G.me.teacher);
+  $('#gMeetBtn').textContent = back ? '‹ 自分の目標' : '振り返り会';
+  $('#gMeetBtn').dataset.gwho = back ? G.me.name : G_MEET;
   document.querySelectorAll('[data-gmode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gmode === gMode)));
   $('#gYear').hidden = G.years.length < 2;
   $('#gYear').innerHTML = G.years.map((y) => '<option value="' + y + '">' + y + '年</option>').join('');
@@ -2789,20 +2797,15 @@ let gGroup = store.get('gGroup', null);
 let gOne = store.get('gOne', false) === true;
 let gIdx = 0;
 let gMeetMonthSet = false;
-// 目標グループ（『メンバー』M列）。数字だけなら「グループ1」のように出す。並びは数字の順
-const gGroupName = (g) => (/^\d+$/.test(String(g)) ? 'グループ' + g : String(g || ''));
+// 目標グループ（『メンバー』M列の番号）。名前は『設定』の「目標グループの名前」から。名前がない番号は「グループ1」のように出す。並びは数字の順
+const gGroupName = (g) => ((G && G.groupNames) || {})[g] || (/^\d+$/.test(String(g)) ? 'グループ' + g : String(g || ''));
 const gGroupSort = (a, b) => (Number(a) || 1e9) - (Number(b) || 1e9) || String(a).localeCompare(String(b), 'ja');
-// 選べるグループ：主将局と指導者は全部、ほかの部員は自分のグループだけ（学生の希望 2026-12-10）
-function gMyGroups() {
-  const all = [...new Set(G.people.map((p) => p.group).filter(Boolean))].sort(gGroupSort);
-  if (G.me.core || G.me.teacher) return all;
-  const me = gPerson(G.me.name);
-  return me && me.group ? all.filter((g) => g === me.group) : [];
-}
+// 選べるグループ：だれでも全部（学生の希望 2026-12-20。それまでは主将局と指導者だけが全部）。最初に出るのは自分のグループ
+const gAllGroups = () => [...new Set(G.people.map((p) => p.group).filter(Boolean))].sort(gGroupSort);
 // [値, 表示, optgroupの見出し]
 function gGroups() {
   const out = [['all', '全員', '']];
-  gMyGroups().forEach((g) => out.push(['g:' + g, gGroupName(g), 'グループ']));
+  gAllGroups().forEach((g) => out.push(['g:' + g, gGroupName(g), 'グループ']));
   [...new Set(G.people.map((p) => p.ki).filter(Boolean))].sort().forEach((k) => { const p = G.people.find((x) => x.ki === k); out.push(['k:' + k, k.replace(/期$/, '') + '期' + (p && p.grade ? '（' + gGradeName(p) + '）' : ''), '期']); });
   return out;
 }
@@ -3122,19 +3125,36 @@ function attBadge() {
   $('#attBn').textContent = n || '';
   $('#tab-att').setAttribute('aria-label', '出欠' + (n ? '（まだ答えていない枠 ' + n + '件）' : ''));
 }
+// ほかの月・練習にある、まだ答えていない枠（いま出ている一覧のほかに）。押すとそこが開く
+function aElseHtml(list) {
+  if (A.me.teacher) return '';
+  const here = new Set(list.map((s) => s.id)), by = {};
+  A.slots.forEach((s) => { if (!here.has(s.id) && !aDraft[s.id] && aTodo(s, A.me.name, aMine(s.id))) { const k = ymOf(s.date) + '|' + s.kind; by[k] = (by[k] || 0) + 1; } });
+  const ks = Object.keys(by).sort();
+  return ks.length ? '<p class="aelse">ほかにもまだの枠があります：' + ks.map((k) => { const [ym, kind] = k.split('|'); return '<button type="button" class="iconbtn" data-ago="' + esc(k) + '">' + Number(ym.slice(5)) + '月の' + esc(kind) + ' ' + by[k] + '件 ›</button>'; }).join(' ') + '</p>' : '';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ago]');
+  if (!b) return;
+  [aMonth, aKindF] = b.dataset.ago.split('|');
+  aMonthAuto = false;
+  store.set('akind', aKindF);
+  renderAtt(); window.scrollTo(0, 0);
+});
 function renderAttAns() {
   const list = A.slots.filter((s) => ymOf(s.date) === aMonth && aShow(s));
   const r = A.rules;
   const dl = (() => { const d = new Date(Number(aMonth.slice(0, 4)), Number(aMonth.slice(5, 7)) - 2, r.deadlineDay, 12); return (d.getMonth() + 1) + '/' + d.getDate(); })();
   let html = A.me.teacher
     ? '<p class="lead">稽古に来ていただける日を選んでください（あとから何度でも直せます）。部員の回答とは別に記録されます。</p>'
-    : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。' +
+    : '<p class="lead">' + esc(ymLabel(aMonth)) + 'の締め切りは <b>' + dl + '</b>。</p><details class="arule"><summary>答え方のくわしい決まり</summary><p class="lead">' +
       // 朝練は理由がいらない（遅刻・早退は時刻だけ）。正規練は理由が必要
       (aKindF === '朝練' ? '朝練は「行ける／遅刻／早退／行けない」で答えます。遅刻・早退は時刻だけ入れます（理由はいりません）。' : '遅刻・早退・欠席は理由が必要です。') +
       '締め切りのあとの変更は「変更申請」になり、主将局が承認すると入れかわります。当日は' + aTodayLimit() + '「当日連絡」できます。' +
-      '押した答えは、もう一度押すと外せます（送ったあとの答えも、外して「送る」で消えます。締め切りのあとは、自分の学年が対象でない枠だけ）。</p>';
+      '押した答えは、もう一度押すと外せます（送ったあとの答えも、外して「送る」で消えます。締め切りのあとは、自分の学年が対象でない枠だけ）。</p></details>';
+  const other = aElseHtml(list);
   if (!list.length) {
-    $('#aBody').innerHTML = html + '<div class="empty">この月の枠はまだありません' + (A.me.gaimu ? '（「管理」から足せます）' : '') + '</div>';
+    $('#aBody').innerHTML = html + other + '<div class="empty">この月の枠はまだありません' + (A.me.gaimu ? '（「管理」から足せます）' : '') + '</div>';
     return;
   }
   const fillable = aFillable(list);
@@ -3142,8 +3162,9 @@ function renderAttAns() {
   const tanFill = A.me.teacher ? [] : aTanFillable(list);
   if (tanFill.length) html += '<p><button type="button" class="iconbtn" id="aTanAll">担任の欄 ' + tanFill.length + '件をまとめて「可」にする</button></p><p class="lead">あなたは' + esc(tanFill.map((s) => s.name).filter((v, i, a) => a.indexOf(v) === i).join('・')) + 'の担任の候補です。希望の日は「希望」、無理な日は「不可」などに直してください。</p>';
   const todo = A.me.teacher ? 0 : list.filter((s) => !aDraft[s.id] && aTodo(s, A.me.name, aMine(s.id))).length;
+  if (!todo) html += other;  // ここに未回答があるうちは、カードを押し下げないように一覧の下に出す
   if (todo) html += '<p class="atodo">まだ答えていない枠：<b>' + todo + '件</b></p>';
-  html += '<div class="acards">' + list.map((s) => (A.me.teacher ? aCardT(s) : aCard(s))).join('') + '</div>';
+  html += '<div class="acards">' + list.map((s) => (A.me.teacher ? aCardT(s) : aCard(s))).join('') + '</div>' + (todo ? other : '');
   $('#aBody').innerHTML = html;
 }
 function aPhaseText(s) {
@@ -4150,7 +4171,7 @@ const demo = (() => {
       if ('cat' in change || 'unit' in change) tasks.concat(draft).filter((x) => x.parent === id).forEach((x) => { x.cat = t.cat || ''; x.unit = t.unit || ''; });
       return { task: t, note };
     },
-    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, goals, comments: gComments }; },
+    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, groupNames: { 1: 'ひまわり', 2: '海老の会' }, goals, comments: gComments }; },
     saveGoal(item) {
       if (me.teacher) throw new Error('目標を書けるのは部員だけです（指導者はコメントで）');
       if (item.id) {
