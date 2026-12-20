@@ -182,6 +182,13 @@ button { cursor: pointer; }
 .ord button { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; width: 34px; height: 26px; font-size: 13px; line-height: 1; color: var(--ink); }
 .ord button:disabled { opacity: .3; }
 .sortbtn { margin-left: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 6px; font-size: 11.5px; padding: 1px 8px; color: var(--accent); font-weight: 500; }
+.many { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; } .many .hint { margin: 0 0 8px; }
+.many .quick { display: flex; flex-wrap: wrap; gap: 6px; } .many .quick button[aria-pressed=true] { background: var(--accent); color: var(--surface); border-color: var(--accent); }
+.many .quick select { width: auto; min-height: 40px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 16px; }
+#mpList { max-height: 260px; overflow-y: auto; margin-top: 8px; } #mpList h4 { margin: 8px 0 2px; font-size: 12.5px; color: var(--muted); }
+#mpList .mg { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0 8px; }
+.fbody #mpList label { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0; font-size: 14px; font-weight: 500; color: var(--ink); } #mpList input { width: 20px; height: 20px; flex: none; }
+.mcount { margin: 8px 0 0; font-weight: 700; font-size: 14px; } .mcount.ng { color: var(--late); }
 .kidlist { display: flex; flex-direction: column; gap: 4px; }
 .kidlist button { border: 0; background: var(--sunk); border-radius: 6px; text-align: left; padding: 6px 8px; font-size: 13px; color: var(--ink); }
 .kidlist button.done { text-decoration: line-through; color: var(--muted); }
@@ -829,6 +836,12 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
         </div>
         <div><label for="fOwner">担当</label><select id="fOwner"></select></div>
       </div>
+      <div id="rowMany" class="many" hidden>
+        <p class="hint">選んだ人に1つずつ同じタスクができ、「済」は1人ずつ押します。進み具合は、あなたが担当のまとめ役のタスクに「3/12人 済」と出ます。</p>
+        <div class="quick" id="mQuick"></div>
+        <div id="mpList"></div>
+        <p class="mcount" id="mCount" role="status"></p>
+      </div>
       <div class="yearly" id="rowYearly">
         <label class="yr" for="fYearly"><input type="checkbox" id="fYearly"> 来年もやる（毎年）</label>
         <p class="hint">チェックすると、来年も同じ日付で台帳に入ります。毎年のことなのに台帳になかったものは、ここにチェック</p>
@@ -1325,7 +1338,7 @@ function rangeOk(t) {
   return true;
 }
 function shown(t) {
-  if (!rangeOk(t)) return false;
+  if (!rangeOk(t) || othersDealt(t)) return false;
   if (scope === 'me') return isMine(t);
   if (scope === 'all') return true;
   return unitOf(t) === scope;
@@ -1349,8 +1362,28 @@ function addedBy(src) {
   return src;
 }
 // 親タスク（見られる範囲にあるときだけ）と子タスク
-const parentOf = (t) => (t.parent ? allTasks().find((x) => x.id === t.parent && !!x.draft === !!t.draft) || null : null);
-const kidsOf = (t) => (t.draft ? D.draft : D.tasks).filter((x) => x.parent === t.id && !!x.draft === !!t.draft);
+// 画面を描いている間だけ使う親子の索引（何百件もあると、1件ずつ探すのが重いため）。描いている間はタスクの中身が変わらないので、ずれない
+let kinIx = null;
+const kinKey = (id, t) => (t.draft ? 'd|' : 'l|') + id;
+function kinIndex() {
+  const ix = { by: new Map(), kids: new Map() };
+  D.tasks.concat(D.draft).forEach((t) => {
+    if (!ix.by.has(kinKey(t.id, t))) ix.by.set(kinKey(t.id, t), t);
+    if (!t.parent) return;
+    const k = kinKey(t.parent, t);
+    if (ix.kids.has(k)) ix.kids.get(k).push(t); else ix.kids.set(k, [t]);
+  });
+  return ix;
+}
+const parentOf = (t) => (!t.parent ? null : kinIx ? kinIx.by.get(kinKey(t.parent, t)) || null : allTasks().find((x) => x.id === t.parent && !!x.draft === !!t.draft) || null);
+const kidsOf = (t) => (kinIx ? (kinIx.kids.get(kinKey(t.id, t)) || []).slice() : (t.draft ? D.draft : D.tasks).filter((x) => x.parent === t.id && !!x.draft === !!t.draft));
+
+// 何人かに割り当てたタスク：親（まとめ役）と同じ名前で、1人に1つずつの子。「済」は1人ずつ
+const dealtUnder = (p, k) => !!k.owner && k.task === p.task;
+const isDealt = (t) => { const p = t.owner ? parentOf(t) : null; return !!p && dealtUnder(p, t); };
+const isDealer = (p) => !p.parent && kidsOf(p).some((k) => dealtUnder(p, k));
+// ほかの人に割り当てた分：カレンダーや会議には、まとめ役の1件だけを出す（60人分で埋まらないように）。フォルダでは開くと全員分が出る
+const othersDealt = (t) => !!t.parent && !isMine(t) && isDealt(t);
 
 /* ---------- 部品 ---------- */
 function stateCls(t) {
@@ -1365,28 +1398,30 @@ function rel(t) {
   return md(t.due) + (n > 1 && n <= 14 ? '・あと' + n + '日' : '');
 }
 function chipHtml(t) {
-  const p = parentOf(t);
+  const p = isDealt(t) ? null : parentOf(t);  // 割り当てた子は親と同じ名前なので、親の名前は出さない
   const tip = (p ? '親：' + p.task + '｜' : '') + t.task + '｜' + (t.dept === PERSONAL ? '個人（自分だけに見える）' : placeText(t) || t.dept) + '・' + (t.owner || '担当なし') + (t.to ? '・提出先 ' + t.to : '');
   const name = p ? '<span class="cw"><small class="pn">▸ ' + esc(p.task) + '</small><span>' + esc(t.task) + '</span></span>' : '<span>' + esc(t.task) + '</span>';
   return '<button type="button" class="chip ' + stateCls(t) + (kidsOf(t).length ? ' par' : '') + '" data-id="' + esc(t.id) + '"' +
     (mode !== 'list' && isActive(t) && canEdit(t) ? ' draggable="true"' : '') + ' title="' + esc(tip) + '">' +
     dotHtml(t.dept) + name + '</button>';
 }
-const kidsBadge = (ks) => (ks.length ? '<span class="badge kids">子 ' + ks.filter((k) => k.status === '済').length + '/' + ks.filter((k) => k.status !== '不要').length + ' 済</span>' : '');
+const kidsCount = (ks, p) => { const d = isDealer(p); return (d ? '' : '子 ') + ks.filter((k) => k.status === '済').length + '/' + ks.filter((k) => k.status !== '不要').length + (d ? '人' : '') + ' 済'; };
+const kidsBadge = (ks, p) => (ks.length ? '<span class="badge kids">' + kidsCount(ks, p) + '</span>' : '');
 // ord：同じ日の並べ替えの↑↓を出す（{first, last}）／inPar：親タスクの中に並べるとき（親の名前は出さない）
 // take：「自分がやる」ボタンを出す（わたしタブの担当なし）
 function rowHtml(t, ord, inPar, take) {
   const done = t.status === '済';
   const canTick = t.status !== '不要' && canEdit(t);
-  const p = inPar ? null : parentOf(t);
+  const dealt = isDealt(t);
+  const p = inPar || dealt ? null : parentOf(t);
   const ks = kidsOf(t);
   return '<div class="row ' + stateCls(t) + (ks.length ? ' par' : '') + (!t.owner && isActive(t) ? ' noown' : '') + '">' +
     '<label class="tick"><input type="checkbox" data-tick="' + esc(t.id) + '"' + (done ? ' checked' : '') + (canTick ? '' : ' disabled') +
     ' aria-label="' + esc(t.task) + ' を済にする"></label>' +
     '<button type="button" class="rmain" data-id="' + esc(t.id) + '">' +
-    '<span class="rt">' + dotHtml(t.dept) + '<span>' + esc(t.task) + '</span>' + (t.past ? '<span class="badge past">' + esc(t.past) + '</span>' : '') + (t.dept === PERSONAL ? '<span class="badge mine">自分だけ</span>' : '') +
+    '<span class="rt">' + dotHtml(t.dept) + '<span>' + esc(inPar && dealt ? t.owner : t.task) + '</span>' + (t.past ? '<span class="badge past">' + esc(t.past) + '</span>' : '') + (t.dept === PERSONAL ? '<span class="badge mine">自分だけ</span>' : '') +
     (t.to ? '<span class="badge ext">提出物</span>' : '') + (t.status === '要確認' ? '<span class="badge check">要確認</span>' : '') + '' +
-    (t.status === '進行中' ? '<span class="badge" style="background:var(--accent-soft);color:var(--accent)">進行中</span>' : '') + kidsBadge(ks) + '</span>' +
+    (t.status === '進行中' ? '<span class="badge" style="background:var(--accent-soft);color:var(--accent)">進行中</span>' : '') + kidsBadge(ks, t) + '</span>' +
     '<span class="rm">' + (p ? '<span class="pn">▸ 親：' + esc(p.task) + '</span>' : '') + '<span>' + esc(placeText(t) || t.dept) + '</span><span class="own">' + esc(t.owner || '担当なし') + '</span><span>' + rel(t) + '</span>' +
     (t.to ? '<span>提出先：' + esc(t.to) + '</span>' : '') + '</span></button>' +
     (take ? '<button type="button" class="take" data-take="' + esc(t.id) + '" aria-label="' + esc(t.task) + ' を自分の担当にする">自分がやる</button>' : '') +
@@ -1397,6 +1432,10 @@ const rowsHtml = (list, ord) => '<div class="rows">' + list.map((t, i) => rowHtm
 
 /* ---------- 描く ---------- */
 function render() {
+  kinIx = D ? kinIndex() : null;
+  try { render1(); } finally { kinIx = null; }
+}
+function render1() {
   if (!D) return;
   if (allTeams().length && $('#boardMenu').hidden) fillBoards();  // 件数の印を今の中身に合わせる
   const VIEWS = ['mine', 'cal', 'load', 'meet', 'par', 'goal', 'att'];
@@ -1617,7 +1656,7 @@ function renderLoad() {
 function renderMeet() {
   const dept = scopeDept() === PERSONAL ? null : scopeDept();  // 会議に個人は出さないので、範囲が「個人」なら全部局で
   // 会議は画面に映すので、個人のタスクは出さない
-  const act = D.tasks.filter((t) => inBoard(t) && isActive(t) && t.dept !== PERSONAL && (!dept || unitOf(t) === dept));
+  const act = D.tasks.filter((t) => inBoard(t) && isActive(t) && t.dept !== PERSONAL && (!dept || unitOf(t) === dept) && !isDealt(t));
   const s = monday(today);
   const wEnd = add(s, 6), nwEnd = add(s, 13);
   const n = (t) => diff(today, pd(t.due));
@@ -1632,14 +1671,14 @@ function renderMeet() {
   if (meetSpan !== 28) secs.splice(3, 0, ['m-far', 'その先（' + mdShort(add(s, 14)) + '〜' + (meetSpan ? mdShort(add(today, meetSpan)) : '。期限なしも') + '）',
     act.filter((t) => (t.due ? pd(t.due) > nwEnd && inSpan(n(t)) : !meetSpan))]);
   // 済んだもの：期限が過去の範囲に入るもの（先の期限で早く済んだものも）。期限なしは、済にした日で見る
-  const done = !meetDone ? [] : D.tasks.filter((t) => inBoard(t) && t.status === '済' && t.dept !== PERSONAL && (!dept || unitOf(t) === dept) &&
+  const done = !meetDone ? [] : D.tasks.filter((t) => inBoard(t) && t.status === '済' && t.dept !== PERSONAL && (!dept || unitOf(t) === dept) && !isDealt(t) &&
     (!meetSpan || (t.due ? -n(t) <= meetSpan : t.updated && Date.now() - t.updated < meetSpan * 864e5)))
     .sort((a, b) => (b.due || '').localeCompare(a.due || '') || cmp(a, b));
   const doneHtml = !meetDone ? '' : '<div class="lgroup" id="m-done"><h3>済んだもの（' + (meetSpan ? 'この' + SPANS[meetSpan] : 'すべて') + '：' + done.length + '件。新しい順）</h3>' +
     (done.length ? rowsHtml(done) : '<div class="empty">なし</div>') + '</div>';
   $('#mSpan').value = String(meetSpan);
   $('#mDone').checked = meetDone;
-  const doneWeek = D.tasks.filter((t) => inBoard(t) && t.status === '済' && t.dept !== PERSONAL && t.updated && Date.now() - t.updated < 7 * 864e5 && (!dept || unitOf(t) === dept)).length;
+  const doneWeek = D.tasks.filter((t) => inBoard(t) && t.status === '済' && t.dept !== PERSONAL && t.updated && Date.now() - t.updated < 7 * 864e5 && (!dept || unitOf(t) === dept) && !isDealt(t)).length;
   $('#meetTitle').textContent = mdShort(today) + '（' + WD[today.getDay()] + '）の確認・' + (dept || (board === 'club' ? '全部局' : board));
   $('#meetSum').innerHTML = secs.map((x) => '<a href="#' + x[0] + '" class="' + (x[3] || '') + '">' + esc(x[1].replace(/（.*$/, '')) + '<b>' + x[2].length + '</b></a>').join('') +
     (meetDone ? '<a href="#m-done">済んだもの<b>' + done.length + '</b></a>' : '<a href="#m-week">この1週間で済<b>' + doneWeek + '</b></a>');
@@ -1708,7 +1747,7 @@ function parGroupHtml(g, list, note, pkey) {
     '<span class="ptitle">' + dotHtml(p.dept) + '<span>' + esc(p.task) + '</span>' + (p.dept === PERSONAL ? '<span class="badge mine">自分だけ</span>' : '') +
     (p.to ? '<span class="badge ext">提出物</span>' : '') + (['済', '不要'].includes(p.status) ? '<span class="badge kids">' + esc(p.status) + '</span>' : '') + '</span>' +
     '<span class="pmeta"><span><span class="pbar" aria-hidden="true"><i style="width:' + pct + '%"></i></span></span>' +
-    '<span>子 ' + g.done + '/' + g.valid.length + ' 済</span><span>' + rel(p) + '</span><span>' + esc(placeText(p) || p.dept) + '・' + esc(p.owner || '担当なし') + '</span>' +
+    '<span>' + kidsCount(g.kids, p) + '</span><span>' + rel(p) + '</span><span>' + esc(placeText(p) || p.dept) + '・' + esc(p.owner || '担当なし') + '</span>' +
     (g.late.length ? '<span class="late">遅れ ' + g.late.length + '</span>' : '') + (g.noOwn.length ? '<span class="late">担当なし ' + g.noOwn.length + '</span>' : '') + '</span></button>' +
     (canEdit(p) ? '<button type="button" class="padd" data-addkid="' + esc(p.id) + '" aria-label="' + esc(p.task) + ' に子タスクを足す">＋ 子</button>' : '') + '</div>' +
     '<div class="pbody" id="' + bid + '"' + (open ? '' : ' hidden') + '>' +
@@ -1798,7 +1837,7 @@ function qHit(t, ws) {
 // 今見ているボード（部活タスク／チーム）と年（今年／来年の下書き）の中から探す。済・不要は下にまとめる
 function renderSearch() {
   const ws = qWords();
-  const hits = pool().filter((t) => qHit(t, ws));
+  const hits = pool().filter((t) => qHit(t, ws) && (!othersDealt(t) || ws.some((w) => normQ(t.owner).includes(w))));  // 割り当てた子は、名前で探したときだけ
   const act = hits.filter((t) => !['済', '不要'].includes(t.status)).sort(byDue);
   const fin = hits.filter((t) => ['済', '不要'].includes(t.status)).sort((a, b) => (b.due || '').localeCompare(a.due || '') || cmp(a, b));
   const where = (allTeams().length ? '「' + boardName() + '」' : '') + (which === 'draft' ? '来年の下書き' : '');
@@ -1842,7 +1881,15 @@ function saveTaskLater(t, patch, prev) {
     if (!now) return;
     const v = Object.assign({}, vals);
     if ('order' in v) v.order = Number(v.order) || 0;
+    const deals = now.parent ? [] : kidsOf(now).filter((k) => dealtUnder(now, k));
     replace(Object.assign({}, now, v));
+    // 割り当てたタスクの名前・期限を変えたら、割り当てた子もそろう（サーバーの saveTask と同じ）
+    deals.forEach((k) => {
+      const c = {};
+      if ('task' in v) c.task = v.task;
+      if ('due' in v && isActive(k) && k.due === now.due) c.due = v.due;
+      if (Object.keys(c).length) replace(Object.assign({}, k, c));
+    });
     // 親のカテゴリ・部局を変えたら、子もいっしょに動く（サーバーの saveTask と同じ）
     const f = {};
     ['cat', 'unit', 'dept'].forEach((k) => { if (k in v) f[k] = v[k]; });
@@ -1864,7 +1911,7 @@ function saveTaskLater(t, patch, prev) {
       passSeen(w.key, r.task.updated);
       settled('task', () => replace(Object.assign({}, r.task)));
       if (r.note) toast(r.note);
-      if (r.note || (!t.parent && ('cat' in patch || 'unit' in patch || 'dept' in patch))) load(true);  // 来年分・いっしょに動いた子を取り込む
+      if (r.note || (!t.parent && ('cat' in patch || 'unit' in patch || 'dept' in patch || (('task' in patch || 'due' in patch) && isDealer(r.task))))) load(true);  // 来年分・いっしょに動いた子を取り込む
     },
   };
   sendLater(w);
@@ -1881,6 +1928,7 @@ function ownerOptions(current, emptyLabel, unit) {
   // 「主将局みんな」（全員でやる）。部は部局、チームはチームの部局（空ならチーム名）。個人にはない
   const grp = board === 'club' ? groupFor(unit, '') : groupFor(board, unit);
   if (grp) h += '<option value="' + esc(grp) + '">' + esc(grp) + '（全員でやる）</option>';
+  if (manyOk()) h += '<option value="' + MANY + '">＋ 何人かに割り当てる（1人ずつ済）</option>';
   if (current && current !== grp && !boardMembers().some((m) => m.name === current)) h +='<option value="' + esc(current) + '">' + esc(current) + '（メンバー表にない）</option>';
   if (top.length) h += '<optgroup label="' + esc(unit + 'の人') + '">' + top.map((m) => '<option value="' + esc(m.name) + '">' + esc(m.name) + (m.head ? '（局長）' : '') + '</option>').join('') + '</optgroup>';
   Object.keys(groups).sort((a, b) => deptIndex(a) - deptIndex(b)).forEach((g) => {
@@ -1888,6 +1936,61 @@ function ownerOptions(current, emptyLabel, unit) {
   });
   return h;
 }
+
+/* 何人かに割り当てる（足すときだけ。1人に1つずつ同じタスクを作る。サーバーは addTaskMany_） */
+const MANY = '__many';
+let mPick = new Set();
+// 個人・来年の下書き・ふつうの親の子には出さない（子の子は作れないため）。前に割り当てた親からは「人を足す」になる
+const manyOk = () => !editing && which !== 'draft' && curDept() !== PERSONAL && (!addParent || (!addParent.draft && isDealer(addParent)));
+const manyOn = () => !editing && $('#fOwner').value === MANY;
+const mHas = () => new Set(addParent ? kidsOf(addParent).filter((k) => dealtUnder(addParent, k)).map((k) => k.owner) : []);
+const mPeople = () => { const has = mHas(); return boardMembers().filter((m) => !has.has(m.name)); };
+const kiOf = (m) => (m.ki ? String(m.ki).replace(/期$/, '') + '期' : '');
+// まとめて選ぶボタン：全員（期のある人。期がだれにもなければ全員）・期ごと
+function mGroups() {
+  const ppl = mPeople(), withKi = ppl.filter(kiOf);
+  const out = { 全員: withKi.length ? withKi : ppl };
+  [...new Set(withKi.map(kiOf))].sort().forEach((k) => { out[k] = withKi.filter((m) => kiOf(m) === k); });
+  return out;
+}
+const mInDept = (m, d) => m.dept === d || (m.kyoku || []).includes(d);
+function showMany() {
+  if (editing) return;
+  const on = manyOn();
+  $('#rowMany').hidden = !on;
+  if (!addParent) $('#rowPar').hidden = on;  // 割り当てたタスクは、ほかの親の下には入れない（カテゴリでまとめる）
+  if (!on) return;
+  const by = {};
+  mPeople().forEach((m) => { (by[kiOf(m) || 'そのほか'] = by[kiOf(m) || 'そのほか'] || []).push(m); });
+  $('#mpList').innerHTML = Object.keys(by).sort((a, b) => (a === 'そのほか') - (b === 'そのほか') || a.localeCompare(b, 'ja')).map((k) => '<h4>' + esc(k) + '</h4><div class="mg">' +
+    by[k].map((m) => '<label><input type="checkbox" data-mp="' + esc(m.name) + '"' + (mPick.has(m.name) ? ' checked' : '') + '>' + esc(m.name) + '</label>').join('') + '</div>').join('') || '<p class="hint">もう全員に割り当ててあります</p>';
+  mCount();
+}
+// 主将局のタスクは主将局の人にしか見えないので、ほかの人には割り当てられない
+const mBlind = () => (curDept() === '主将局' ? [...mPick].filter((n) => !D.members.some((m) => m.name === n && m.dept === '主将局')) : []);
+function mCount() {
+  const gs = mGroups();
+  const depts = board === 'club' ? D.depts.filter((d) => d !== PERSONAL && !isTeamD(d)) : [];
+  $('#mQuick').innerHTML = Object.keys(gs).filter((k) => gs[k].length).map((k) => '<button type="button" data-mg="' + esc(k) + '" aria-pressed="' + gs[k].every((m) => mPick.has(m.name)) + '">' + esc(k) + '（' + gs[k].length + '）</button>').join('') +
+    (depts.length ? '<select id="mDept" aria-label="局の人を足す"><option value="">局の人を足す…</option>' + depts.map((d) => '<option value="' + esc(d) + '">' + esc(d) + '</option>').join('') + '</select>' : '');
+  const ng = mBlind();
+  $('#mCount').className = 'mcount' + (ng.length ? ' ng' : '');
+  $('#mCount').textContent = ng.length ? '主将局のタスクは、主将局の人にしか見えません。ほかの人にも割り当てるときは、上の「部局」を変えてください' : mPick.size + '人を選んでいます';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mg]');
+  if (!b) return;
+  const g = mGroups()[b.dataset.mg] || [];
+  const all = g.every((m) => mPick.has(m.name));
+  g.forEach((m) => (all ? mPick.delete(m.name) : mPick.add(m.name)));
+  showMany();
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'fOwner') { showMany(); return; }
+  if (e.target.id === 'mDept') { const d = e.target.value; mPeople().filter((m) => mInDept(m, d)).forEach((m) => mPick.add(m.name)); showMany(); return; }
+  const n = e.target.dataset && e.target.dataset.mp;
+  if (n) { if (e.target.checked) mPick.add(n); else mPick.delete(n); mCount(); }
+});
 
 const isYearly = (k) => k === '毎年' || k === '2年ごと';
 
@@ -2004,7 +2107,11 @@ function openEdit(id) {
   const kids = kidsOf(t).sort(byDue);
   $('#rowKids').hidden = !kids.length;
   $('#fKids').innerHTML = kids.map((k) => '<button type="button" data-kid="' + esc(k.id) + '" class="' + (['済', '不要'].includes(k.status) ? 'done' : '') + '">' +
-    esc(k.task) + '<br><small>' + (k.due ? md(k.due) : '期限なし') + '・' + esc(k.owner || '担当なし') + '・' + esc(k.status) + '</small></button>').join('');
+    (dealtUnder(t, k) ? esc(k.owner) + '<br><small>' + (k.due ? md(k.due) : '期限なし') : esc(k.task) + '<br><small>' + (k.due ? md(k.due) : '期限なし') + '・' + esc(k.owner || '担当なし')) + '・' + esc(k.status) + '</small></button>').join('');
+  const dealer = isDealer(t);
+  $('#rowKids').querySelector('label').textContent = dealer ? '割り当てた人（' + kidsCount(kids, t) + '）' : '子タスク（細かく分けた作業）';
+  $('#fSplit').textContent = dealer ? '＋ 割り当てる人を足す' : '＋ 子タスクに分ける';
+  $('#rowMany').hidden = true;
   $('#fSplit').hidden = !!t.parent;  // 子には出さない（親が見えない子＝行事の子なども）
   $('#fMsg').textContent = t.status === '要確認' ? '「要確認」は、今年も必要か決まっていないタスクです。必要なら「未着手」、いらなければ「不要」にしてください。' : '';
   $('#fSave').textContent = '保存';
@@ -2132,6 +2239,18 @@ function openAdd(due, parent, preset) {
   $('#fSave').hidden = false;
   $('#fMemo').disabled = false;
   syncPersonal();
+  mPick = new Set();
+  // 前に割り当てたタスクに人を足す：やること・期限は同じなので、選ぶのは人だけ
+  if (parent && isDealer(parent)) {
+    $('#dlgTitle').textContent = '割り当てる人を足す';
+    $('#fTask').value = parent.task;
+    $('#fDue').value = parent.due || '';
+    ['#fTask', '#fDue', '#fOwner'].forEach((x) => { $(x).disabled = true; });
+    $('#fOwner').value = MANY;
+    $('#rowYearly').hidden = $('#rowMemo').hidden = true;
+    $('#fMsg').textContent = '';
+  }
+  showMany();
   openDlg($('#dlg'));
   setTimeout(() => $("#fTask").focus(), 30);
 }
@@ -2157,7 +2276,7 @@ function addTaskNow(item) {
   const p = item.parent ? allTasks().find((x) => x.id === nowId(item.parent)) : null;
   const head = item.draft ? null : D.members.find((m) => m.head && m.dept === item.dept);  // 担当を空にすると局長に入る（サーバーの headOf_ と同じ）
   const task = {
-    id: cid, wait: true, dept: item.dept, task: item.task.slice(0, 100), due: item.due || '', owner: item.dept === PERSONAL ? D.me.name : item.owner || (head ? head.name : ''),
+    id: cid, wait: true, dept: item.dept, task: item.task.slice(0, 100), due: item.due || '', owner: item.dept === PERSONAL || item.owners ? D.me.name : item.owner || (head ? head.name : ''),
     status: '未着手', parent: item.parent || '', kind: item.yearly ? '毎年' : '今年だけ', to: '', memo: item.memo || '', updated: 0, source: 'タスク画面（' + D.me.name + '）',
     draft: !!item.draft, order: 0, unit: p ? p.unit || '' : item.unit || '', cat: p ? p.cat || '' : item.cat || '',
   };
@@ -2168,10 +2287,17 @@ function addTaskNow(item) {
       nowIds[cid] = r.task.id;
       // 足している間に直した・消した分を、台帳の番号で続けて送る
       waits.forEach((x) => { if (x.key === 'task|' + cid) { x.key = 'task|' + r.task.id; x.seen = r.task.updated; } });
-      settled('task', () => { dropWaitTask(cid); replace(Object.assign({}, r.task)); });
+      settled('task', () => { dropWaitTask(cid); replace(Object.assign({}, r.task)); (r.kids || []).forEach((k) => replace(Object.assign({}, k))); });
+      if (r.kids) toast(r.kids.length + '人に割り当てました');
       if (r.note) { toast(r.note); load(true); }  // 来年分が足されたのを取り込む
     } });
   return task;
+}
+
+// 前に割り当てたタスクに人を足す（もう一度押しても、同じ人に2つは作らない）
+function addPeopleNow(parent, names) {
+  sendLater({ scope: 'task', fn: 'addTask', after: parent.wait ? parent.id : '', args: () => [{ owners: names, parent: nowId(parent.id), dept: parent.dept }], label: '「' + parent.task.slice(0, 20) + '」の割り当て',
+    done(r) { settled('task', () => { replace(Object.assign({}, r.task)); r.kids.forEach((k) => replace(Object.assign({}, k))); }); toast(names.length + '人を足しました'); } });
 }
 
 async function submitForm(e) {
@@ -2179,6 +2305,13 @@ async function submitForm(e) {
   const task = $('#fTask').value.trim();
   if (!task) { $('#fMsg').textContent = '「やること」を入れてください'; $('#fTask').focus(); return; }
   if ($('#fCat').value === NEWCAT && !curCat()) { $('#fMsg').textContent = '新しいカテゴリの名前を入れてください（やめるときは「カテゴリなし」を選びます）'; $('#fCatNew').focus(); return; }
+  if (manyOn()) {
+    const ok = new Set(mPeople().map((m) => m.name));
+    mPick.forEach((n) => { if (!ok.has(n)) mPick.delete(n); });
+    if (!mPick.size) { $('#fMsg').textContent = '割り当てる人を選んでください'; return; }
+    if (mBlind().length) { $('#fMsg').textContent = $('#mCount').textContent; return; }
+    if (addParent) { addPeopleNow(addParent, [...mPick]); $('#dlg').close(); toast(mPick.size + '人に割り当てています…'); return; }
+  }
   const btn = $('#fSave');
   btn.disabled = true;
   try {
@@ -2203,6 +2336,11 @@ async function submitForm(e) {
         yearly: $('#fYearly').checked, draft: addParent ? !!addParent.draft : which === 'draft', parent: addParent ? addParent.id : $('#fPar').value,
         unit: isTeamD($('#fDept').value) ? $('#fUnit').value : '', cat: curCat(),
       };
+      if (item.owner === MANY) {  // 1人だけ選んだときは、ふつうの担当と同じ
+        item.owner = mPick.size === 1 ? [...mPick][0] : '';
+        item.parent = '';
+        if (mPick.size > 1) item.owners = [...mPick];
+      }
       const t = addTaskNow(item);  // すぐ画面に出す（保存は裏で）
       if (addParent) {  // 会議で続けて分けられるように、窓は閉じずに次を入れられるようにする
         render();
@@ -2220,7 +2358,8 @@ async function submitForm(e) {
         if (d < wk || d > add(wk, 27)) wk = monday(d);
       }
       render();
-      toast((item.draft ? '来年の下書きに足しました' : '足しました') + (shown(t) ? '' : '（今の「表示する範囲」には出ません）') +
+      if (item.owners) toast(item.owners.length + '人に割り当てています…');
+      else toast((item.draft ? '来年の下書きに足しました' : '足しました') + (shown(t) ? '' : '（今の「表示する範囲」には出ません）') +
         (t.owner && !item.owner && item.dept !== PERSONAL ? '・担当：' + t.owner : '') + (item.dept === PERSONAL ? '（自分だけに見えます）' : ''));
     }
   } catch (err) {
@@ -2379,7 +2518,7 @@ $('#wDraft').onclick = () => setWhich('draft');
 $('#fab').onclick = () => openAdd('');
 $('#fSplit').onclick = () => { const p = editing; if (p) openAdd(p.due, p); };
 $('#form').onsubmit = submitForm;
-$('#fDept').onchange = () => { syncPersonal(); if (!editing) onPlaceChange('dept'); };
+$('#fDept').onchange = () => { syncPersonal(); if (!editing) { onPlaceChange('dept'); showMany(); } };
 $('#fUnit').onchange = () => onPlaceChange('unit');
 $('#fCat').onchange = () => onPlaceChange('cat');
 $('#fCatNew').oninput = () => onPlaceChange('catnew');
@@ -3990,6 +4129,7 @@ const demo = (() => {
     ['小野', '合宿', true], ['北村', '合宿', false], ['久保', '外務', true], ['坂井', '外務', false],
     ['島田', '経理', true], ['田村', '医務', true], ['中西', '内務', true], ['野口', 'OBOG', true], ['福田', '企画', true],
   ].map(([name, dept, head]) => ({ name, dept, head, teams: ['青山', '石田', '北村', '坂井'].includes(name) ? ['新歓首脳'] : [],
+    ki: { 青山: '24', 石田: '24', 上野: '25', 北村: '25', 坂井: '26', 小野: '26' }[name] || '',
     units: { 青山: ['新歓首脳'], 石田: ['新歓代表', 'SNS'], 北村: ['ビラ', 'パンフ'], 坂井: ['デジタル', 'SNS'] }[name] || [] }));
   let n = 100;
   const mk = (dept, task, due, owner, extra) => Object.assign({
@@ -4243,6 +4383,11 @@ const demo = (() => {
         note = 'みんなに見えるようになりました' + (ks2.length ? '（子タスク ' + ks2.length + '件も）' : '');
       }
       if (t.parent) { delete change.cat; delete change.unit; }  // 子は親と同じ場所
+      // 割り当てた親の名前・期限を変えたら、割り当てた子も
+      if (!t.parent) tasks.concat(draft).filter((x) => x.parent === id && x.owner && x.task === t.task).forEach((x) => {
+        if ('due' in change && x.due === t.due && !['済', '不要'].includes(x.status)) x.due = change.due;
+        if ('task' in change) x.task = change.task;
+      });
       Object.keys(change).forEach((k) => { t[k] = k === 'order' ? Number(change[k]) : change[k]; });
       t.updated = Date.now();
       // 親の場所を変えたら子も
@@ -4284,6 +4429,13 @@ const demo = (() => {
       return { deleted: gone };
     },
     addTask(item) {
+      if (item.owners) {
+        let p = tasks.find((x) => x.id === item.parent);
+        if (!p) { p = mk(item.dept, item.task, null, me.name, { due: item.due, memo: item.memo, source: 'タスク画面（' + me.name + '）', kind: item.yearly ? '毎年' : '今年だけ', updated: Date.now(), unit: item.unit || '', cat: item.cat || '' }); tasks.push(p); }
+        const kids = item.owners.map((o) => mk(p.dept, p.task, null, o, { due: p.due, source: p.source, kind: '今年だけ', updated: Date.now(), parent: p.id, unit: p.unit || '', cat: p.cat || '' }));
+        tasks.push(...kids);
+        return { task: p, kids };
+      }
       const head = members.find((m) => m.head && m.dept === item.dept);
       const p = item.parent ? tasks.concat(draft).find((x) => x.id === item.parent) : null;
       const t = mk(item.dept, item.task, null, item.dept === '個人' ? me.name : item.owner || (item.draft || !head ? '' : head.name),
