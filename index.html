@@ -494,6 +494,15 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gcom .gch { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
 .gcom .gch b { color: var(--ink); font-size: 13.5px; }
 .gcom p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 返信：元のコメントの下に、1段下げて並べる */
+.gthr { display: flex; flex-direction: column; gap: 6px; }
+.greps { display: flex; flex-direction: column; gap: 6px; margin-left: 10px; padding-left: 10px; border-left: 3px solid var(--line); }
+.grepb { align-self: flex-start; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 700; padding: 4px 8px; }
+.gthr.on > .gcom { outline: 2px solid var(--accent); }
+.gto { display: flex; align-items: center; gap: 8px; background: var(--accent-soft); border-radius: 8px; padding: 4px 4px 4px 10px; font-size: 13px; }
+.gto[hidden] { display: none; }
+.gto span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gto button { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 13px; padding: 6px 10px; white-space: nowrap; }
 .gtch { display: inline-block; font-size: 10.5px; border: 1px solid var(--c1); color: var(--c1); border-radius: 4px; padding: 0 4px; }
 /* 出欠のタブ：枠ごとのカード（大きなボタンでポチポチ）・カレンダー・前日の一覧と点呼・管理 */
 .att .calbar .seg2 { margin-left: 0; }
@@ -637,6 +646,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 @media (max-width: 640px), (pointer: coarse) {
   .boards button, .bmenu button, .tabs button, .seg2 button, .filters select, .filters .qbox input, .iconbtn, .btn, .btn.sm, .gmact .btn, .take,
   .gbar select, .gmeetbar select, .abar2 select, .asport select, .meethead select, .gmonths button, .atan button, .kidlist button, .fold > summary, .gpc li button { min-height: 44px; }
+  .grepb, .gto button { min-height: 44px; padding-inline: 12px; }
   .ideab, .sortbtn, .padd, .gadd, .quick button, .gchips button, .asel, .gpc h3 .gopen { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .sortbtn { margin-block: 3px; }
   .sum a { display: inline-flex; align-items: center; min-height: 40px; }
@@ -929,7 +939,8 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       <p class="gvbody" id="gvText"></p>
       <p class="grv" id="gvRev"></p>
       <div class="gcoms" id="gvComs"></div>
-      <div><label for="gvNew">コメント</label><textarea id="gvNew" rows="3" maxlength="500" placeholder="気づいたこと・応援・質問など"></textarea></div>
+      <div class="gto" id="gvRe" hidden><span id="gvReTo"></span><button type="button" id="gvReX">返信をやめる</button></div>
+      <div><label for="gvNew" id="gvNewL">コメント</label><textarea id="gvNew" rows="3" maxlength="500" placeholder="気づいたこと・応援・質問など"></textarea></div>
       <p class="gvsub" id="gvTo"></p>
       <p class="msg" id="gvMsg" role="alert"></p>
     </div>
@@ -2604,6 +2615,7 @@ let gMonth = 0;        // 月ごとで見ている月（1〜12）
 let gEditing = null;   // 直している目標（足すときは null）
 let gNew = null;       // 足すときの {level, parent, field}
 let gViewing = null;   // 見ている（コメントの窓の）目標
+let gReply = '';       // 返信先のコメントのID（空＝ふつうのコメント）
 let gDelArm = false;
 let gFocus = '';       // メールから来たときに目立たせる目標
 const G_FIELDS = ['躰道の追究', '人間的成長'];
@@ -3101,6 +3113,7 @@ function gOpenView(id) {
   const g = gById(nowId(id));
   if (!g) return;
   gViewing = g;
+  gReply = '';
   const mine = gIsMine(g);
   $('#gvTitle').textContent = (g.owner === G.me.name ? '' : g.owner + 'さんの') + (g.level === '月' ? g.title + 'の行動' : g.level === '時期' ? g.title + 'の目標' : gLabel(g.level));
   $('#gvUp').textContent = gChain(g);
@@ -3113,36 +3126,65 @@ function gOpenView(id) {
   $('#gvEdit').hidden = !mine;
   openDlg($('#gvDlg'));
 }
+// スレッド：元のコメントと、その返信（返信の返信も同じスレッド）。元が見つからない返信は、ふつうのコメントとして出す
+function gThreads(cs) {
+  const tops = cs.filter((c) => !c.parent || !cs.some((x) => x.id === c.parent));
+  return tops.map((c) => ({ c, reps: c.id ? cs.filter((x) => x.parent === c.id) : [] }));
+}
 function gComsRender() {
   const g = gViewing;
   const cs = gComs(nowId(g.id));
   const students = new Set(G.people.map((p) => p.name));
-  $('#gvComs').innerHTML = cs.map((c) => '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
-    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + '</span></div><p>' + esc(c.text) + '</p></div>').join('');
-  const others = [...new Set(cs.map((c) => c.by))].filter((n) => n !== G.me.name);
-  $('#gvTo').textContent = g.owner === G.me.name
-    ? (others.length ? '送ると、' + others.join('・') + ' さんにメールで届きます' : 'まだコメントはありません。自分のメモとして書くこともできます')
-    : '送ると、' + g.owner + ' さんにメールで届きます';
+  const one = (c) => '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
+    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + '</span></div><p>' + esc(c.text) + '</p></div>';
+  const ths = gThreads(cs);
+  const th = gReply ? ths.find((t) => t.c.id === gReply) : null;
+  if (!th) gReply = '';
+  // c.id がないのは、前回の中身を先に出しているあいだだけ（最新が届くと「返信する」が出る）
+  $('#gvComs').innerHTML = ths.map((t) => '<div class="gthr' + (t === th ? ' on' : '') + '">' + one(t.c) +
+    (t.reps.length ? '<div class="greps">' + t.reps.map(one).join('') + '</div>' : '') +
+    (t.c.id ? '<button type="button" class="grepb" data-greply="' + esc(t.c.id) + '" aria-label="' + esc(t.c.by) + 'さんのコメントに返信する">↩ 返信する</button>' : '') + '</div>').join('');
+  $('#gvRe').hidden = !th;
+  $('#gvReTo').textContent = th ? '↩ ' + th.c.by + 'さんの「' + th.c.text + '」に返信' : '';
+  $('#gvNewL').textContent = th ? '返信' : 'コメント';
+  $('#gvNew').placeholder = th ? '返信を書く' : '気づいたこと・応援・質問など';
+  $('#gvSend').textContent = th ? '返信を送る' : 'コメントを送る';
+  // 知らせる人（サーバーの addGoalComment と同じ決まり）
+  const names = th ? [g.owner, th.c.by].concat(th.reps.map((c) => c.by)) : g.owner === G.me.name ? cs.map((c) => c.by) : [g.owner];
+  const others = [...new Set(names)].filter((n) => n !== G.me.name);
+  $('#gvTo').textContent = others.length ? '送ると、' + others.join('・') + ' さんにメールで届きます'
+    : cs.length ? '' : 'まだコメントはありません。自分のメモとして書くこともできます';
 }
 function gSend() {
   const text = $('#gvNew').value.trim();
-  if (!text) { $('#gvMsg').textContent = 'コメントを入れてください'; $('#gvNew').focus(); return; }
+  const re = gReply;
+  if (!text) { $('#gvMsg').textContent = (re ? '返信' : 'コメント') + 'を入れてください'; $('#gvNew').focus(); return; }
   const cid = newCid(), g = gViewing;
-  const c = { at: Date.now(), goal: nowId(g.id), owner: g.owner, by: G.me.name, text, wait: cid };
+  // コメントのIDは cid（サーバーも同じものを使う）。保存が終わる前でも返信できる
+  const c = { at: Date.now(), goal: nowId(g.id), owner: g.owner, by: G.me.name, text, id: cid, parent: re, wait: cid };
   const drop = () => { G.comments = G.comments.filter((x) => x.wait !== cid); };
-  sendLater({ cid, key: 'com|' + g.id, scope: 'goal', fn: 'addGoalComment', after: (gById(g.id) || g).wait ? g.id : '', args: () => [nowId(g.id), text, cid], label: 'コメント「' + text.slice(0, 20) + '」',
-    apply: () => { drop(); G.comments.push(Object.assign({}, c, { goal: nowId(c.goal) })); },
+  const has = (n) => G.comments.some((x) => (x.id && x.id === n.id) || (x.goal === n.goal && x.by === n.by && x.text === n.text && (x.parent || '') === (n.parent || '') && Math.abs(x.at - n.at) < 2000));
+  sendLater({ cid, key: 'com|' + g.id, scope: 'goal', fn: 'addGoalComment', after: (gById(g.id) || g).wait ? g.id : '', args: () => [nowId(g.id), text, cid, re], label: (re ? '返信' : 'コメント') + '「' + text.slice(0, 20) + '」',
+    apply: () => { drop(); if (!G.comments.some((x) => x.id === cid)) G.comments.push(Object.assign({}, c, { goal: nowId(c.goal) })); },
     revert: drop,
     done(r) {
       const n = r.comment;
-      settled('goal', () => { drop(); if (!G.comments.some((x) => x.goal === n.goal && x.by === n.by && x.text === n.text && Math.abs(x.at - n.at) < 2000)) G.comments.push(n); });
+      settled('goal', () => { drop(); if (!has(n)) G.comments.push(n); });
       if (r.sent && r.sent.length) toast(r.sent.join('・') + ' さんにメールで知らせました');
     } });
   $('#gvNew').value = '';
   $('#gvMsg').textContent = '';
+  gReply = '';
   gComsRender();
   renderGoal();
-  toast('コメントを送りました');
+  toast((re ? '返信' : 'コメント') + 'を送りました');
+}
+// 返信先を選ぶ・やめる（書きかけの文は残す）
+function gReplyTo(id) {
+  gReply = id;
+  $('#gvMsg').textContent = '';
+  gComsRender();
+  $('#gvNew').focus();
 }
 document.addEventListener('input', (e) => { const id = e.target.dataset && e.target.dataset.grd; if (id) gRevDraft[id] = e.target.value; });
 function gSaveReview(id) {
@@ -3202,6 +3244,8 @@ $('#gEv').oninput = () => gAskUpdate('時期');
 $('#gEvChips').onclick = (e) => { const b = e.target.closest('[data-gev]'); if (b) { $('#gEv').value = b.dataset.gev; gAskUpdate('時期'); $('#gText').focus(); } };
 $('#gvClose').onclick = $('#gvCancel').onclick = () => $('#gvDlg').close();
 $('#gvSend').onclick = gSend;
+$('#gvComs').onclick = (e) => { const b = e.target.closest('[data-greply]'); if (b) gReplyTo(b.dataset.greply); };
+$('#gvReX').onclick = () => gReplyTo('');
 $('#gvEdit').onclick = () => { const g = gViewing; $('#gvDlg').close(); gOpenEdit(gById(g.id) || g); };
 
 /* ---------- 出欠（出欠のタブ） ---------- */
@@ -4254,8 +4298,9 @@ const demo = (() => {
     const a = gAddD(o, '目的', null, '人間的成長', '', '部員全員が自分なりの目的を持てるように働きかける');
     gAddD(o, '年間', a, '', '', '全員と月1回は1対1で話す');
   }
-  const gComments = [{ at: Date.now() - 864e5, goal: 'G0004', owner: '石田', by: '森先生', text: '海老は腰の高さを意識すると安定します。動画を撮って見比べてみましょう。' },
-    { at: Date.now() - 5e7, goal: 'G0004', owner: '石田', by: '石田', text: 'ありがとうございます！次の稽古で撮ってみます。' }];
+  const gComments = [{ id: 'c1', at: Date.now() - 864e5, goal: 'G0004', owner: '石田', by: '森先生', text: '海老は腰の高さを意識すると安定します。動画を撮って見比べてみましょう。' },
+    { id: 'c2', parent: 'c1', at: Date.now() - 5e7, goal: 'G0004', owner: '石田', by: '石田', text: 'ありがとうございます！次の稽古で撮ってみます。' },
+    { id: 'c3', at: Date.now() - 4e7, goal: 'G0004', owner: '石田', by: '上野', text: '一緒に練習しましょう！' }];
   const gPeople = [['青山', '24'], ['石田', '24'], ['上野', '25'], ['北村', '25'], ['坂井', '26'], ['小野', '26']]
     .map(([name, ki], i) => ({ name, ki, grade: GY - 1999 - Number(ki), dept: '', group: String(i % 3 + 1) }));
   const teamUnits = { 新歓首脳: ['新歓首脳', '新歓代表', 'SNS', 'パンフ', 'PV', 'パワポ', '看板デザイン', 'ビラ', '企画・看板組み立て', '新入生係', 'ご飯・会計', '演武', 'デジタル'] };
@@ -4414,12 +4459,13 @@ const demo = (() => {
       for (let i = goals.length - 1; i >= 0; i--) if (gone.includes(goals[i].id)) goals.splice(i, 1);
       return { deleted: gone };
     },
-    addGoalComment(id, text) {
+    addGoalComment(id, text, cid, replyTo) {
       const g = goals.find((x) => x.id === id);
-      const c = { at: Date.now(), goal: id, owner: g.owner, by: me.name, text };
-      const before = gComments.filter((x) => x.goal === id).map((x) => x.by);
+      const c = { at: Date.now(), goal: id, owner: g.owner, by: me.name, text, id: cid, parent: replyTo || '' };
+      const root = replyTo && gComments.find((x) => x.id === replyTo);
+      const before = root ? [g.owner, root.by].concat(gComments.filter((x) => x.parent === replyTo).map((x) => x.by)) : me.name === g.owner ? gComments.filter((x) => x.goal === id).map((x) => x.by) : [g.owner];
       gComments.push(c);
-      return { comment: c, sent: me.name === g.owner ? [...new Set(before)].filter((n) => n !== me.name) : [g.owner] };
+      return { comment: c, sent: [...new Set(before)].filter((n) => n !== me.name) };
     },
     deleteTask(id) {
       const all = tasks.concat(draft);
