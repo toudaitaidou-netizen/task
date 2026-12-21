@@ -494,6 +494,11 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gcom .gch { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
 .gcom .gch b { color: var(--ink); font-size: 13.5px; }
 .gcom p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gslist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gslist li { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 10px; }
+.gslist .gst { flex: 1; min-width: 0; font-size: 14px; }
+.gslist .gst > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.gslist .ord { flex-direction: row; padding: 0; gap: 4px; }
 /* 返信：元のコメントの下に、1段下げて並べる */
 .gthr { display: flex; flex-direction: column; gap: 6px; }
 .greps { display: flex; flex-direction: column; gap: 6px; margin-left: 10px; padding-left: 10px; border-left: 3px solid var(--line); }
@@ -924,10 +929,24 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       <p class="gask" id="gAsk"></p>
       <div><label for="gText" id="gTextLabel">中身</label><textarea id="gText" rows="4" maxlength="400"></textarea></div>
       <div id="gRevRow"><label for="gRev">振り返り（その月が終わったら）</label><textarea id="gRev" rows="3" maxlength="400" placeholder="できたこと・できなかったこと・来月に生かすこと"></textarea></div>
+      <div id="gPlRow"><label for="gPl">置く場所（ほかを選んで保存すると移ります）</label><select id="gPl"></select><p class="gvsub" id="gPlNote" role="status"></p></div>
       <p class="msg" id="gMsg" role="alert"></p>
     </div>
     <footer><button type="button" class="btn danger" id="gDel" hidden>削除</button><button type="button" class="btn" id="gCancel">やめる</button><button type="submit" class="btn primary" id="gSave">保存</button></footer>
   </form>
+</dialog>
+
+<!-- 個人年間目標：並べ替え -->
+<dialog id="gsDlg" aria-labelledby="gsTitle">
+  <div class="dlg">
+    <header><h2 id="gsTitle" tabindex="-1">並べ替え</h2><button type="button" class="x" id="gsClose" aria-label="閉じる">×</button></header>
+    <div class="fbody">
+      <button type="button" class="btn" id="gsAuto">時期の順にそろえる</button>
+      <p class="gvsub" id="gsMsg" role="status"></p>
+      <ol class="gslist" id="gsList"></ol>
+    </div>
+    <footer><button type="button" class="btn" id="gsCancel">やめる</button><button type="button" class="btn primary" id="gsSave">この順で保存</button></footer>
+  </div>
 </dialog>
 
 <!-- 個人年間目標：見る・コメント -->
@@ -944,7 +963,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       <p class="gvsub" id="gvTo"></p>
       <p class="msg" id="gvMsg" role="alert"></p>
     </div>
-    <footer><button type="button" class="btn" id="gvEdit" hidden>直す</button><button type="button" class="btn" id="gvCancel">閉じる</button><button type="button" class="btn primary" id="gvSend">コメントを送る</button></footer>
+    <footer><button type="button" class="btn" id="gvEdit" hidden>直す・移す</button><button type="button" class="btn" id="gvCancel">閉じる</button><button type="button" class="btn primary" id="gvSend">コメントを送る</button></footer>
   </div>
 </dialog>
 
@@ -1081,7 +1100,7 @@ async function api(fn, ...args) {
     }
   }
 }
-const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveAnswers', 'saveTeacherAnswers', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'addSport', 'tanninSwap', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'addGoalComment', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
+const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveAnswers', 'saveTeacherAnswers', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'addSport', 'tanninSwap', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'moveGoal', 'sortGoals', 'addGoalComment', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
 function api1(fn, ...args) {
   return new Promise((res, rej) => {
     if (REMOTE) {
@@ -2655,7 +2674,8 @@ const gIsMine = (g) => !!(G && !G.me.teacher && g.owner === G.me.name);
 const G_LAST = '1年後';
 const gMonthNo = (g) => (g.title === G_LAST ? 13 : Number(String(g.title || '').replace('月', '')) || 0);
 const gMonName = (m) => (m === 13 ? G_LAST : m + '月');
-const gSort = (a, b) => (a.level === '月' && b.level === '月' ? gMonthNo(a) - gMonthNo(b) : 0) || (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id);
+// 年間の下は、時期・大会が先、時期を飛ばした月の行動があと
+const gSort = (a, b) => (a.level === '月' ? 1 : 0) - (b.level === '月' ? 1 : 0) || (a.level === '月' && b.level === '月' ? gMonthNo(a) - gMonthNo(b) : 0) || (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id);
 const gKids = (id) => G.goals.filter((x) => x.parent === id).sort(gSort);
 const gComs = (id) => G.comments.filter((c) => c.goal === id).sort((a, b) => a.at - b.at);
 const gById = (id) => G.goals.find((x) => x.id === nowId(id));
@@ -2770,8 +2790,8 @@ const gAddBtn = (label, spec) => G.year !== G.nowYear ? '' : '<button type="butt
 function gNodeHtml(g, mine) {
   const ks = gKids(g.id);
   let adds = '';
-  if (mine && g.level === '目的') adds = gAddBtn('年間の目標', { level: '年間', parent: g.id });
-  if (mine && g.level === '年間') adds = gAddBtn('時期・大会の目標', { level: '時期', parent: g.id }) + gAddBtn('月の行動', { level: '月', parent: g.id });
+  if (mine && g.level === '目的') adds = gAddBtn('年間の目標', { level: '年間', parent: g.id }) + gSortBtn({ level: '年間', parent: g.id, field: g.field });
+  if (mine && g.level === '年間') adds = gAddBtn('時期・大会の目標', { level: '時期', parent: g.id }) + gAddBtn('月の行動', { level: '月', parent: g.id }) + gSortBtn({ level: '時期', parent: g.id, field: g.field });
   if (mine && g.level === '時期') adds = gAddBtn('月の行動', { level: '月', parent: g.id });
   const inner = ks.map((k) => gNodeHtml(k, mine)).join('') + (adds ? '<div class="gadds">' + adds + '</div>' : '');
   return '<div class="gn lv-' + esc(g.level) + '">' + gCardHtml(g) + (inner ? '<div class="gk">' + inner + '</div>' : '') + '</div>';
@@ -2792,7 +2812,7 @@ function gTreeHtml(name) {
   const cols = G_FIELDS.map((f, i) => {
     const ps = gs.filter((g) => g.level === '目的' && g.field === f).sort(gSort);
     return '<div class="gcol f' + i + '"><h3>' + esc(f) + '</h3>' + (ps.length ? ps.map((g) => gNodeHtml(g, mine)).join('') : '<p class="gempty">まだありません</p>') +
-      (mine ? '<div class="gadds">' + gAddBtn('目的', { level: '目的', field: f }) + '</div>' : '') + '</div>';
+      (mine ? '<div class="gadds">' + gAddBtn('目的', { level: '目的', field: f }) + gSortBtn({ level: '目的', parent: '', field: f }) + '</div>' : '') + '</div>';
   }).join('');
   return head + note + '<div class="gtree"><div class="garrow" aria-hidden="true"><span>行動から理想まで一本でつながる</span></div>' + idealHtml + '<div class="gcols">' + cols + '</div></div>';
 }
@@ -2919,6 +2939,7 @@ function gOpenEdit(g, spec) {
   $('#gRevRow').hidden = lv !== '月' || !g;
   $('#gRev').value = g ? g.review || '' : '';
   gAskUpdate(lv);
+  gPlaceFill(g);
   $('#gDel').hidden = !g;
   $('#gDel').textContent = '削除';
   $('#gMsg').textContent = '';
@@ -2947,14 +2968,19 @@ function gSubmit(e) {
   if (lv === '月' && gEditing) item.review = $('#gRev').value.trim();
   if (!gEditing) Object.assign(item, { level: lv, parent: gNew.parent || '', field: lv === '目的' ? document.querySelector('input[name="gf"]:checked').value : '' });
   else item.id = gEditing.id;
-  if (gEditing) gSaveLater(gEditing, item);
+  let moved = false;
+  if (gEditing) {
+    const to = $('#gPlRow').hidden ? '' : $('#gPl').value;
+    gSaveLater(gEditing, item);
+    moved = !!to && gMoveLater(gEditing, to);
+  }
   else {
     const g = gAddNow(item);
     if (lv === '月') gMonth = gMonthNo(g);
   }
   $('#gDlg').close();
   renderGoal();
-  toast(gEditing ? '保存しました' : '足しました');
+  toast(moved ? '移しました' : gEditing ? '保存しました' : '足しました');
 }
 function gPut(g) {
   if (g.year !== G.year) return;  // ほかの年を見ている
@@ -3019,6 +3045,135 @@ function gDelete() {
   renderGoal();
   toast('削除しました' + (n ? '（下の段 ' + n + '件も）' : ''));
 }
+
+/* 移す（直すの窓の「置く場所」）・並べ替え。サーバーは Goals.gs の moveGoal・sortGoals（決まりをそろえること） */
+// いっしょに動く下の段（子・孫）
+function gUnder(id) {
+  const out = [];
+  (function add(p) { gKids(p).forEach((k) => { out.push(k); add(k.id); }); })(nowId(id));
+  return out;
+}
+// 選べる場所。値は「p:つなげる先のID」か「f:分野」（目的として置く）
+function gPlaces(g) {
+  const cut = (x) => { const t = String(x || '').replace(/\s+/g, ' ').trim(); return t.length > 22 ? t.slice(0, 22) + '…' : t; };
+  const mine = G.goals.filter((x) => x.owner === g.owner && x.id !== g.id);
+  const of = (lv, f) => mine.filter((x) => x.level === lv && x.field === f);
+  const out = [];
+  G_FIELDS.forEach((f) => {
+    const l = [];
+    if (g.level === '目的') l.push(['f:' + f, f]);
+    if (g.level === '年間') of('目的', f).sort(gSort).forEach((p) => l.push(['p:' + p.id, '目的：' + cut(p.body)]));
+    if (g.level === '時期' || g.level === '月') of('目的', f).sort(gSort).forEach((p) => gKids(p.id).filter((y) => y.level === '年間').forEach((y) => {
+      l.push(['p:' + y.id, '年間：' + cut(y.body)]);
+      if (g.level === '月') gKids(y.id).filter((t) => t.level === '時期').forEach((t) => l.push(['p:' + t.id, '　└ ' + t.title + '：' + cut(t.body)]));
+    }));
+    if (l.length) out.push([g.level === '目的' ? '' : f, l]);
+  });
+  if (g.level === '年間') out.push(['別の目的として立てる', G_FIELDS.map((f) => ['f:' + f, f + 'の新しい目的にする'])]);
+  if (g.level === '目的' && !gKids(g.id).length) {
+    const l = G_FIELDS.flatMap((f) => of('目的', f).sort(gSort)).map((p) => ['p:' + p.id, cut(p.body)]);
+    if (l.length) out.push(['年間の目標にして、この目的の下へ', l]);
+  }
+  return out;
+}
+const gPlaceNow = (g) => (g.level === '目的' ? 'f:' + g.field : 'p:' + nowId(g.parent));
+function gPlaceFill(g) {
+  const show = !!g && ['目的', '年間', '時期', '月'].includes(g.level) && G.year === G.nowYear;
+  const ps = show ? gPlaces(g) : [];
+  $('#gPlRow').hidden = ps.reduce((a, x) => a + x[1].length, 0) < 2;
+  const opt = (o) => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>';
+  $('#gPl').innerHTML = ps.map((x) => (x[0] ? '<optgroup label="' + esc(x[0]) + '">' + x[1].map(opt).join('') + '</optgroup>' : x[1].map(opt).join(''))).join('');
+  if (show) $('#gPl').value = gPlaceNow(g);
+  gPlaceNote();
+}
+function gPlaceNote() {
+  const g = gEditing && gById(gEditing.id), v = $('#gPl').value;
+  const n = g ? gUnder(g.id).length : 0;
+  $('#gPlNote').textContent = !g || $('#gPlRow').hidden || v === gPlaceNow(g) ? '' :
+    g.level === '年間' && v.startsWith('f:') && n ? '同じ文の「目的」を新しく作り、この年間の目標と下の段（' + n + '件）をその下に入れます。目的の文は、あとから直せます。' :
+      n ? '下の段（' + n + '件）とコメントも、いっしょに移ります。' : 'コメントも、いっしょに移ります。';
+}
+// まだ送っていない、同じ目標への変更（先に送る）
+const gDeps = (ids) => waits.filter((w) => w.scope === 'goal' && (ids.some((id) => w.key === 'goal|' + id || w.cid === id) || (w.gids || []).some((x) => ids.includes(nowId(x))))).map((w) => w.cid);
+function gMoveLater(g0, v) {
+  const g = gById(g0.id);
+  if (!g || v === gPlaceNow(g)) return false;
+  const cid = newCid(), under = gUnder(g.id).map((x) => x.id);
+  const to = v.startsWith('p:') ? gById(v.slice(2)) : null;
+  if (v.startsWith('p:') && !to) return false;
+  const field = to ? to.field : v.slice(2);
+  const made = !to && g.level === '年間' && under.length > 0;  // 同じ文の目的を新しく作る
+  const level = to ? (g.level === '目的' ? '年間' : g.level) : made ? '年間' : '目的';
+  const last = (lv, p) => G.goals.filter((x) => x.id !== g.id && x.owner === g.owner && x.level === lv && x.parent === p && x.field === field).reduce((a, x) => Math.max(a, x.order || 0), 0) + 1;
+  const parent = made ? cid : to ? to.id : '';
+  const next = { level, field, order: made ? 1 : last(level, parent) };
+  const prev = { level: g.level, parent: g.parent, field: g.field, order: g.order };
+  const top = made ? { id: cid, wait: true, year: g.year, owner: g.owner, level: '目的', parent: '', field, title: '', body: g.body, review: '', order: last('目的', ''), updated: 0, by: G.me.name } : null;
+  const put = (id, p) => { const x = gById(id); if (x) gPut(Object.assign({}, x, p)); };
+  const ids = [g.id].concat(under, to ? to.id : []);
+  sendLater({ cid, key: 'goal|' + g.id, gids: ids, scope: 'goal', fn: 'moveGoal', after: gDeps(ids), label: '目標「' + g.body.slice(0, 20) + '」の移動',
+    args: () => [nowId(g.id), to ? { parent: nowId(to.id) } : { field }, cid],
+    apply: () => { if (top) gPut(Object.assign({}, top)); put(g.id, Object.assign({}, next, { parent: nowId(parent) })); under.forEach((id) => put(id, { field })); },
+    revert: () => { put(g.id, Object.assign({}, prev, { parent: nowId(prev.parent) })); under.forEach((id) => put(id, { field: prev.field })); if (top) gDrop([cid]); },
+    done(r) {
+      if (r.made) {
+        nowIds[cid] = r.made;
+        waits.forEach((x) => { if (x.key === 'goal|' + cid) { x.key = 'goal|' + r.made; x.seen = (r.goals.find((y) => y.id === r.made) || {}).updated; } });
+      }
+      settled('goal', () => { gDrop([cid]); r.goals.forEach((x) => gPut(Object.assign({}, x))); });
+    } });
+  return true;
+}
+
+// 並べ替え：同じところに2つ以上並んでいるとき、自分の「つながり」にボタンを出す（月の行動は、いつも月の順）
+const gSibs = (s) => G.goals.filter((x) => x.owner === G.me.name && x.level === s.level && nowId(x.parent) === nowId(s.parent) && x.field === s.field).sort(gSort);
+const gSortBtn = (s) => (G.year !== G.nowYear || gSibs(s).length < 2 ? '' : '<button type="button" class="gadd" data-gsortb="' + esc(JSON.stringify(s)) + '">↕ ' + esc({ 目的: '目的', 年間: '年間の目標', 時期: '時期・大会' }[s.level]) + 'を並べ替え</button>');
+// 時期・大会の順（学年ごとの候補 G_EVENTS を1つにまとめたもの。候補を変えたら、ここも）
+const G_EV_ORDER = ['新体制の立ち上げ', '後輩の審査', '黒帯審査', '運審査', '先輩になる準備', '学弐競技練', '新歓期間', '銀杏杯', '変審査', '創玄杯', '城西大会', '城南大会', '学生大会', '全日本大会', '世界大会', '代替わりまで'];
+let gSeq = [];
+function gOpenSort(s) {
+  gSeq = gSibs(s).map((x) => x.id);
+  $('#gsTitle').textContent = { 目的: '目的（' + s.field + '）', 年間: '年間の目標', 時期: '時期・大会の目標' }[s.level] + 'を並べ替え';
+  $('#gsAuto').hidden = s.level !== '時期';
+  $('#gsMsg').textContent = '';
+  gSortRender();
+  openDlg($('#gsDlg'));
+}
+function gSortRender() {
+  $('#gsList').innerHTML = gSeq.map(gById).filter(Boolean).map((g, i, l) => '<li><span class="gst">' + (g.level === '時期' ? '<b>' + esc(g.title) + '</b>' : '') + '<span>' + esc(g.body) + '</span></span><span class="ord">' +
+    [[-1, '↑', '上へ', i === 0], [1, '↓', '下へ', i === l.length - 1]].map((b) => '<button type="button" data-gsi="' + i + '" data-gsd="' + b[0] + '" aria-label="' + esc((g.title || String(g.body).slice(0, 20)) + 'を' + b[2]) + '"' + (b[3] ? ' disabled' : '') + '>' + b[1] + '</button>').join('') + '</span></li>').join('');
+}
+$('#gsList').onclick = (e) => {
+  const b = e.target.closest('[data-gsi]');
+  if (!b) return;
+  const i = Number(b.dataset.gsi), d = Number(b.dataset.gsd), j = i + d;
+  if (j < 0 || j >= gSeq.length) return;
+  [gSeq[i], gSeq[j]] = [gSeq[j], gSeq[i]];
+  gSortRender();
+  const at = (x) => $('#gsList').querySelector('[data-gsi="' + j + '"][data-gsd="' + x + '"]:not(:disabled)');
+  (at(d) || at(-d)).focus();  // 続けて押せるように
+};
+$('#gsAuto').onclick = () => {
+  const no = (id) => { const i = G_EV_ORDER.indexOf(String(gById(id).title).trim()); return i < 0 ? 999 : i; };
+  gSeq = gSeq.filter(gById).map((id, i) => [no(id), i, id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+  const un = gSeq.filter((id) => no(id) === 999).map((id) => '「' + gById(id).title + '」');
+  $('#gsMsg').textContent = un.length ? '候補にない名前の' + un.join('') + 'は、下に置きました。↑↓で動かしてください' : '';
+  gSortRender();
+};
+$('#gsClose').onclick = $('#gsCancel').onclick = () => $('#gsDlg').close();
+$('#gsSave').onclick = () => {
+  const ids = gSeq.map(nowId).filter(gById), prev = ids.map((id) => [id, gById(id).order]);
+  $('#gsDlg').close();
+  if (ids.every((id, i) => !i || gSort(gById(ids[i - 1]), gById(id)) < 0)) return;  // 変わっていない
+  const put = (l) => l.forEach((x) => { const g = gById(x[0]); if (g) gPut(Object.assign({}, g, { order: x[1] })); });
+  sendLater({ key: 'gsort|' + ids.slice().sort()[0], gids: ids, scope: 'goal', fn: 'sortGoals', after: gDeps(ids), args: () => [ids.map(nowId)], label: '目標の並べ替え',
+    apply: () => put(ids.map((id, i) => [id, i + 1])),
+    revert: () => put(prev),
+    done(r) { settled('goal', () => put(r.order.map((id, i) => [id, i + 1]))); } });
+  renderGoal();
+  toast('並べ替えました');
+};
+$('#gPl').onchange = gPlaceNote;
 
 /* 振り返り会：月1の対面や小グループで、1人1枚のカードを並べて見る（「1人ずつ」で画面に映す） */
 const G_MEET = '__meet';
@@ -3205,6 +3360,8 @@ document.addEventListener('click', (e) => {
   if (md2) { gMode = md2.dataset.gmode; store.set('gMode', gMode); gFocus = ''; renderGoal(); return; }
   const mo = e.target.closest('[data-gmon]');
   if (mo) { gMonth = Number(mo.dataset.gmon); renderGoal(); return; }
+  const so = e.target.closest('[data-gsortb]');
+  if (so) { gOpenSort(JSON.parse(so.dataset.gsortb)); return; }
   const ad = e.target.closest('[data-gadd]');
   if (ad) { gOpenEdit(null, JSON.parse(ad.dataset.gadd)); return; }
   const rv = e.target.closest('[data-grev]');
@@ -4459,6 +4616,20 @@ const demo = (() => {
       for (let i = goals.length - 1; i >= 0; i--) if (gone.includes(goals[i].id)) goals.splice(i, 1);
       return { deleted: gone };
     },
+    moveGoal(id, to) {
+      const g = goals.find((x) => x.id === id), under = [];
+      (function add(p) { goals.forEach((x) => { if (x.parent === p) { under.push(x); add(x.id); } }); })(id);
+      let made = null;
+      const p = to.parent ? goals.find((x) => x.id === to.parent) : null;
+      const field = p ? p.field : to.field;
+      if (p) { if (g.level === '目的') g.level = '年間'; g.parent = p.id; }
+      else if (g.level === '年間' && under.length) { made = gAddD(me.name, '目的', null, field, '', g.body); g.parent = made.id; }
+      else { g.level = '目的'; g.parent = ''; }
+      g.order = gn++;
+      [g].concat(under).forEach((x) => { x.field = field; });
+      return { goals: [g].concat(under, made || []), made: made ? made.id : '' };
+    },
+    sortGoals(ids) { ids.forEach((id, i) => { goals.find((x) => x.id === id).order = i + 1; }); return { order: ids }; },
     addGoalComment(id, text, cid, replyTo) {
       const g = goals.find((x) => x.id === id);
       const c = { at: Date.now(), goal: id, owner: g.owner, by: me.name, text, id: cid, parent: replyTo || '' };
