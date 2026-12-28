@@ -429,6 +429,10 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gcol.f1 { border-top-color: var(--c2); }
 .gcol > h3 { margin: 2px 4px 10px; font-size: 16px; font-family: var(--font-mark); letter-spacing: .04em; }
 .gn { margin-top: 8px; }
+.gtg { display: block; margin: 2px 0 0; border: 0; background: transparent; color: var(--accent); font-size: 12.5px; font-weight: 700; text-align: left; padding: 4px 10px; min-height: 32px; border-radius: 6px; }
+.gtg:hover { background: var(--accent-soft); }
+.gtg .miss { color: var(--late); }
+.gtgs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .gn:first-child { margin-top: 0; }
 .gk { margin: 6px 0 0 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 .gc { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; display: flex; align-items: stretch; min-width: 0; }
@@ -651,7 +655,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 @media (max-width: 640px), (pointer: coarse) {
   .boards button, .bmenu button, .tabs button, .seg2 button, .filters select, .filters .qbox input, .iconbtn, .btn, .btn.sm, .gmact .btn, .take,
   .gbar select, .gmeetbar select, .abar2 select, .asport select, .meethead select, .gmonths button, .atan button, .kidlist button, .fold > summary, .gpc li button { min-height: 44px; }
-  .grepb, .gto button { min-height: 44px; padding-inline: 12px; }
+  .grepb, .gto button, .gtg { min-height: 44px; padding-inline: 12px; }
   .ideab, .sortbtn, .padd, .gadd, .quick button, .gchips button, .asel, .gpc h3 .gopen { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .sortbtn { margin-block: 3px; }
   .sum a { display: inline-flex; align-items: center; min-height: 40px; }
@@ -2748,6 +2752,7 @@ function renderGoal() {
   $('#gYear').innerHTML = G.years.map((y) => '<option value="' + y + '">' + y + '年</option>').join('');
   $('#gYear').value = String(G.year);
   if (!gWho) { $('#gBody').innerHTML = gListHtml(byKi, kis); return; }
+  if (gFocus) gShowUp(gFocus);
   if (gWho === G_MEET) { $('#gBody').innerHTML = gMeetHtml(); return; }
   $('#gBody').innerHTML = gMode === 'month' ? gMonthHtml(gWho) : gTreeHtml(gWho);
   if (gFocus) {
@@ -2786,6 +2791,26 @@ function gCardHtml(g) {
 }
 // 足せるのは「いま書く年」だけ（サーバーも今の年に入れる）。ほかの年を見ているときは出さない
 const gAddBtn = (label, spec) => G.year !== G.nowYear ? '' : '<button type="button" class="gadd" data-gadd="' + esc(JSON.stringify(spec)) + '">＋ ' + esc(label) + '</button>';
+// つながりの開け閉め（学生の要望 2026-12-22）：閉じた目標の番号をこの端末に覚える。覚えがなければ全部開いている
+const gShut = new Set([].concat(store.get('gShut', [])));
+const gShutSave = () => store.set('gShut', [...gShut].map(nowId));
+const gIsShut = (g) => gShut.has(g.id) || [...gShut].some((id) => nowId(id) === g.id);  // 保存中に閉じた分は仮の番号で入っている
+function gSetShut(id, on) {
+  [...gShut].forEach((x) => { if (nowId(x) === nowId(id)) gShut.delete(x); });
+  if (on) gShut.add(nowId(id));
+}
+// その目標が見えるように、上の段を全部開く（メールのリンクから来たとき・移したとき）
+function gShowUp(id) {
+  let g = gById(id);
+  while (g && g.parent) { gSetShut(g.parent, false); g = gById(g.parent); }
+  gShutSave();
+}
+// 開け閉めのボタン。閉じている間も、下の段の「振り返りまだ」とコメントの数は出す
+function gToggleHtml(g, shut) {
+  const under = gUnder(g.id), late = under.filter(gReviewLate).length, cm = under.reduce((a, x) => a + gComs(x.id).length, 0);
+  return '<button type="button" class="gtg" data-gtg="' + esc(g.id) + '" aria-expanded="' + !shut + '">' + (shut ? '▸ 下の ' + under.length + '件を開く' : '▾ 下の ' + under.length + '件を閉じる') +
+    (shut && late ? '　<span class="miss">振り返りまだ ' + late + '</span>' : '') + (shut && cm ? '　💬 ' + cm : '') + '</button>';
+}
 // 下の段を入れ子で出す（年間の下は、時期と、時期を飛ばした月）
 function gNodeHtml(g, mine) {
   const ks = gKids(g.id);
@@ -2793,8 +2818,9 @@ function gNodeHtml(g, mine) {
   if (mine && g.level === '目的') adds = gAddBtn('年間の目標', { level: '年間', parent: g.id }) + gSortBtn({ level: '年間', parent: g.id, field: g.field });
   if (mine && g.level === '年間') adds = gAddBtn('時期・大会の目標', { level: '時期', parent: g.id }) + gAddBtn('月の行動', { level: '月', parent: g.id }) + gSortBtn({ level: '時期', parent: g.id, field: g.field });
   if (mine && g.level === '時期') adds = gAddBtn('月の行動', { level: '月', parent: g.id });
-  const inner = ks.map((k) => gNodeHtml(k, mine)).join('') + (adds ? '<div class="gadds">' + adds + '</div>' : '');
-  return '<div class="gn lv-' + esc(g.level) + '">' + gCardHtml(g) + (inner ? '<div class="gk">' + inner + '</div>' : '') + '</div>';
+  const shut = ks.length > 0 && gIsShut(g);
+  const inner = shut ? '' : ks.map((k) => gNodeHtml(k, mine)).join('') + (adds ? '<div class="gadds">' + adds + '</div>' : '');
+  return '<div class="gn lv-' + esc(g.level) + '">' + gCardHtml(g) + (ks.length ? gToggleHtml(g, shut) : '') + (inner ? '<div class="gk">' + inner + '</div>' : '') + '</div>';
 }
 function gTreeHtml(name) {
   const p = gPerson(name) || { name };
@@ -2814,7 +2840,10 @@ function gTreeHtml(name) {
     return '<div class="gcol f' + i + '"><h3>' + esc(f) + '</h3>' + (ps.length ? ps.map((g) => gNodeHtml(g, mine)).join('') : '<p class="gempty">まだありません</p>') +
       (mine ? '<div class="gadds">' + gAddBtn('目的', { level: '目的', field: f }) + gSortBtn({ level: '目的', parent: '', field: f }) + '</div>' : '') + '</div>';
   }).join('');
-  return head + note + '<div class="gtree"><div class="garrow" aria-hidden="true"><span>行動から理想まで一本でつながる</span></div>' + idealHtml + '<div class="gcols">' + cols + '</div></div>';
+  // 下の段があるものが1つでもあれば、まとめて開け閉めできる
+  const par = gs.filter((g) => gKids(g.id).length), nShut = par.filter(gIsShut).length;
+  const all = par.length ? '<div class="gtgs"><button type="button" class="iconbtn" data-gall="1"' + (nShut === par.length ? ' disabled' : '') + '>すべて閉じる</button><button type="button" class="iconbtn" data-gall="0"' + (nShut ? '' : ' disabled') + '>すべて開く</button></div>' : '';
+  return head + note + all + '<div class="gtree"><div class="garrow" aria-hidden="true"><span>行動から理想まで一本でつながる</span></div>' + idealHtml + '<div class="gcols">' + cols + '</div></div>';
 }
 
 // 月ごと：その月の行動と振り返りを並べる。自分の分はその場で振り返りを書ける
@@ -3122,6 +3151,7 @@ function gMoveLater(g0, v) {
       }
       settled('goal', () => { gDrop([cid]); r.goals.forEach((x) => gPut(Object.assign({}, x))); });
     } });
+  gShowUp(g.id);  // 閉じたところへ移しても、移した先が見えるように
   return true;
 }
 
@@ -3360,6 +3390,25 @@ document.addEventListener('click', (e) => {
   if (md2) { gMode = md2.dataset.gmode; store.set('gMode', gMode); gFocus = ''; renderGoal(); return; }
   const mo = e.target.closest('[data-gmon]');
   if (mo) { gMonth = Number(mo.dataset.gmon); renderGoal(); return; }
+  const tg = e.target.closest('[data-gtg]');
+  if (tg) {
+    const id = tg.dataset.gtg;
+    gFocus = '';
+    gSetShut(id, tg.getAttribute('aria-expanded') === 'true'); gShutSave(); renderGoal();
+    const b = document.querySelector('[data-gtg="' + CSS.escape(id) + '"]');
+    if (b) b.focus({ preventScroll: true });
+    return;
+  }
+  const al = e.target.closest('[data-gall]');
+  if (al) {
+    const on = al.dataset.gall === '1';
+    gFocus = '';
+    G.goals.filter((g) => g.owner === gWho && gKids(g.id).length).forEach((g) => gSetShut(g.id, on));
+    gShutSave(); renderGoal();
+    const b = document.querySelector('[data-gall="' + (on ? 0 : 1) + '"]');
+    if (b) b.focus({ preventScroll: true });
+    return;
+  }
   const so = e.target.closest('[data-gsortb]');
   if (so) { gOpenSort(JSON.parse(so.dataset.gsortb)); return; }
   const ad = e.target.closest('[data-gadd]');
@@ -3524,6 +3573,8 @@ function aTimeGuess(s, ans) {
   const m = ans === '遅刻' ? (st == null ? null : st + 30) : en != null ? en - 30 : st != null ? st + 60 : null;
   return m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 }
+// 台帳の時刻は「9:30」の形。時刻の欄は「09:30」でないと空に見えるので、そろえる
+const aTimeVal = (t) => String(t || '').replace(/^(\d):/, '0$1:');
 function aVal(s) {
   if (aDraft[s.id]) return aDraft[s.id];
   if (A.me.teacher) { const t = aTMine(s.id); return t ? { ans: t.ans, memo: t.memo } : {}; }
@@ -3625,8 +3676,9 @@ function aCard(s) {
     h += '<div class="aopts" role="group" aria-label="答え">' + opts.map((o) => '<button type="button" data-ans="' + esc(o) + '" aria-pressed="' + (v.ans === o) + '" class="' + (AOK.includes(o) ? 'okb' : 'ngb') + '">' + esc(o) + '</button>').join('') + '</div>';
     if (v.ans && !AOK.includes(v.ans) && !(s.kind === '朝練' && v.ans === '行けない')) {
       h += '<div class="aform">';
-      if (v.ans === '遅刻' || v.ans === '早退') h += '<label>' + (v.ans === '遅刻' ? '来られる時刻' : '出る時刻') + '<input type="time" data-atime value="' + esc(v.time || '') + '"></label>';
-      if (s.kind !== '朝練') h += '<label class="grow">理由（必須）<input type="text" data-areason maxlength="200" value="' + esc(v.reason || '') + '" placeholder="例：授業（実験）"></label></div>';
+      if (v.ans === '遅刻' || v.ans === '早退') h += '<label>' + (v.ans === '遅刻' ? '来られる時刻' : '出る時刻') + '<input type="time" data-atime value="' + esc(aTimeVal(v.time)) + '"></label>';
+      if (s.kind !== '朝練') h += '<label class="grow">理由（必須）<input type="text" data-areason maxlength="200" value="' + esc(v.reason || '') + '" placeholder="例：授業（実験）"></label>';
+      h += '</div>';  // 朝練（理由の欄なし）でも必ず閉じる。閉じ忘れると次の枠がこの枠の中に入り、だんだん細くなる
     }
   }
   if (!closed && cand) {
