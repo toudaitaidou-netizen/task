@@ -523,7 +523,8 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .acards { display: flex; flex-direction: column; gap: 10px; padding-bottom: 80px; }
 .asend2 { text-align: center; margin: 4px 0 96px; }  /* 下の帯が見えない・押せないスマホのための、一覧の下の「送る」 */
 .acard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; scroll-margin: 90px; }
-.acard.unans { border-left: 4px solid var(--ext); }
+.acard.unans { border: 2px solid var(--late); background: var(--late-soft); }  /* まだ答えていない枠（学生の要望 2026-12-29） */
+.aun { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 4px; background: var(--late); color: var(--surface); font-size: 12px; font-weight: 700; vertical-align: 1px; }
 .acard.dirty { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .acard.flash { outline: 3px solid var(--accent); outline-offset: 2px; }
 .ahd { font-size: 15px; line-height: 1.5; }
@@ -553,7 +554,7 @@ fieldset { border: 0; padding: 0; margin: 0; }
 #dlg input:disabled, #dlg select:disabled, #dlg textarea:disabled, #fStatus label:has(input:disabled) { opacity: .55; cursor: not-allowed; }
 .atrow input.atn { width: 4em; min-height: 32px; padding: 2px 6px; }
 .atrow input.atl { width: 100%; margin-top: 6px; min-height: 36px; }
-.atodo { color: var(--ext); font-size: 14px; margin: 0 0 10px; }
+.atodo { color: var(--late); font-size: 14px; margin: 0 0 10px; }
 .abar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 14px;
   padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: var(--shadow); }
 .acal .day { min-height: 84px; }
@@ -592,6 +593,13 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .ax { border: 0; background: transparent; color: var(--muted); padding: 0 2px; }
 .atbl { border-collapse: collapse; background: var(--surface); font-size: 13px; }
 .atbl th, .atbl td { border: 1px solid var(--line); padding: 4px 6px; white-space: nowrap; text-align: left; }
+.atch th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }  /* 指導者の来られる日：横に動かしても日付が残る */
+.atch thead th { white-space: normal; min-width: 4.4em; max-width: 5.5em; vertical-align: bottom; }
+.atch td { text-align: center; }
+.atch .ty { color: var(--ok); font-weight: 700; }
+.atch .tn { color: var(--muted); }
+.atch .tq { color: var(--ext); font-weight: 700; }
+.atch .t0 { color: var(--late); font-size: 12px; }
 .asel { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 4px 8px; min-width: 64px; }
 .asel.on { background: var(--c2); border-color: var(--c2); color: var(--surface); font-weight: 700; }
 .asport { margin-bottom: 14px; }
@@ -999,7 +1007,9 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 const GAS = typeof google !== 'undefined' && google.script && google.script.run;
 // Googleの外（GitHub Pages など）に置くときは、ここにWebアプリのURL（…/exec）が入る（build_page.py が入れる）
 const API = 'https://script.google.com/macros/s/AKfycbysVfW_sx_a8t-hrldzFzwXknZcTeNuAz60DD333-HhlVuhYDoEVwlgpPckPIghQjXb/exec';
-const REMOTE = !GAS && !!API;
+// 見本の画面：URLの最後が ?as=teacher（u・k なし）なら、公開ページでも架空のデータだけで動く（台帳とは一切やりとりしない・何も保存しない）
+const SAMPLE = !GAS && (() => { const q = new URLSearchParams(location.search); return q.get('as') === 'teacher' && !q.has('u') && !q.has('a'); })();
+const REMOTE = !GAS && !!API && !SAMPLE;
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -1018,7 +1028,11 @@ const md = (s) => { const d = pd(s); return (d.getMonth() + 1) + '/' + d.getDate
 const mdShort = (d) => (d.getMonth() + 1) + '/' + d.getDate();
 
 /* ---------- 状態 ---------- */
-const store = {
+const sampleMem = {};  // 見本の画面では、本人の画面の設定（同じ端末に覚えている分）を読まない・書きかえない
+const store = SAMPLE ? {
+  get: (k, def) => (k in sampleMem ? JSON.parse(sampleMem[k]) : def),
+  set: (k, v) => { sampleMem[k] = JSON.stringify(v); },
+} : {
   get(k, def) { try { const v = localStorage.getItem('bukatsu_' + k); return v == null ? def : JSON.parse(v); } catch (e) { return def; } },
   set(k, v) { try { localStorage.setItem('bukatsu_' + k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } },
 };
@@ -3658,8 +3672,9 @@ function aCard(s) {
   const need = aNeed(s, A.me.name);
   const cand = aCand(s, A.me.name);
   const tanOnly = cand && !need;  // 学弐練の学参・学肆：出席は答えず、担任ができるかだけ
-  let h = '<div class="acard' + (dirty ? ' dirty' : '') + (!dirty && aMiss(s, A.me.name, a) ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
-  h += '<div class="ahd">' + aHead(s) + '</div>';
+  const miss = !dirty && aMiss(s, A.me.name, a);
+  let h = '<div class="acard' + (dirty ? ' dirty' : '') + (miss ? ' unans' : '') + '" data-slot="' + esc(s.id) + '">';
+  h += '<div class="ahd">' + (miss ? '<span class="aun">' + (need && !(a && a.ans) ? '未回答' : '担任が未回答') + '</span>' : '') + aHead(s) + '</div>';
   h += '<div class="aph' + (s.phase === 'change' ? ' ch' : s.phase === 'today' ? ' td' : '') + '">' + esc(aPhaseText(s)) + (tanOnly ? '（あなたは担任の候補です。担任ができるかだけ答えてください）' : !need ? (s.kind === '朝練' ? '（競技に入っていないので答えなくても大丈夫です）' : '（あなたの学年は対象外です。出るときだけ答えてください）') : '') + '</div>';
   if ((s.tl || []).length) {
     const mine = s.tl.includes(A.me.name), sw = s.sw || [];
@@ -3949,6 +3964,23 @@ window.addEventListener('beforeunload', (e) => { if (Object.keys(aRollQ).length 
 /* 管理：上の「正規練／朝練」で中身が切りかわる（学生の希望 2026-12-10）
    正規練＝正規練の枠・変更申請・未回答・担任・指導者の来られる日、朝練＝朝練の枠・朝練の日程・競技のメンバー */
 const aAdminKind = () => (aKindF === '朝練' ? '朝練' : '正規練');
+// 指導者の来られる日の一覧（主将局だけ）：たて＝枠、よこ＝指導者。まだ答えていない先生も出す
+function aTeachTable(list, kind) {
+  const ids = new Set(list.map((s) => s.id)), by = {};
+  A.teacherAtts.forEach((t) => { if (ids.has(t.slot)) by[t.slot + '|' + t.name] = t; });
+  const now = A.teachers || [];
+  // 『メンバー』にもういない名前の答えも、消さずに出す
+  const names = now.concat([...new Set(Object.values(by).map((t) => t.name))].filter((n) => !now.includes(n)));
+  const mark = { 来られる: ['ty', '○'], 来られない: ['tn', '×'], 未定: ['tq', '△'] };
+  let h = '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の' + esc(kind) + '：指導者の来られる日</h3>';
+  if (!list.length || !names.length) return h + '<div class="empty">' + (list.length ? 'まだ答えがありません' : 'この月の枠はまだありません') + '</div></div>';
+  h += '<p class="lead">○ 来られる　× 来られない　△ 未定　「まだ」＝答えていない　＊＝ひとことあり（表の下に出ます）</p>';
+  h += '<div class="scroll"><table class="atbl atch"><thead><tr><th>枠</th><th>来られる</th>' + names.map((n) => '<th>' + esc(n) + (now.length && !now.includes(n) ? '<br><small>（今の名簿にない名前）</small>' : '') + '</th>').join('') + '</tr></thead><tbody>' +
+    list.map((s) => '<tr><th>' + esc(md(s.date) + ' ' + s.start) + (s.name ? '<br><small>' + esc(s.name) + '</small>' : '') + '</th><td><b>' + names.filter((n) => (by[s.id + '|' + n] || {}).ans === '来られる').length + '人</b></td>' +
+      names.map((n) => { const t = by[s.id + '|' + n], m = t && mark[t.ans]; return m ? '<td class="' + m[0] + '" title="' + esc(n + '：' + t.ans + (t.memo ? '（' + t.memo + '）' : '')) + '">' + m[1] + (t.memo ? '＊' : '') + '</td>' : '<td class="t0">まだ</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>';
+  const memos = list.map((s) => names.map((n) => by[s.id + '|' + n]).filter((t) => t && t.memo).map((t) => '<div class="arow"><span class="grow">' + esc(md(s.date)) + ' <b>' + esc(t.name) + '</b>（' + esc(t.ans) + '）：' + esc(t.memo) + '</span></div>').join('')).join('');
+  return h + (memos ? '<p class="agr">ひとこと</p><div class="rows">' + memos + '</div>' : '') + '</div>';
+}
 function renderAttAdmin() {
   const kind = aAdminKind();
   const list = A.slots.filter((s) => ymOf(s.date) === aMonth);
@@ -3982,11 +4014,8 @@ function renderAttAdmin() {
     h += '<div class="lgroup"><h3>' + esc(ymLabel(aMonth)) + 'の未回答（' + miss.length + '人）' + (miss.length ? ' <button type="button" class="sortbtn" data-copy="' + esc(missText) + '">コピー</button>' : '') + '</h3>' +
       (miss.length ? '<p class="achips">' + miss.map((o) => '<span>' + esc(gradeName(o.m.grade) + ' ' + o.m.name) + ' <small>' + o.n + '件</small></span>').join('') + '</p>' : '<div class="empty">みんな答えています</div>') + '</div>';
     h += aTanninAdmin(list);
-    // 指導者
-    const ts = list.map((s) => ({ s, l: A.teacherAtts.filter((t) => t.slot === s.id) })).filter((o) => o.l.length);
-    h += '<div class="lgroup"><h3>指導者の来られる日</h3>' + (ts.length ? '<div class="rows">' + ts.map((o) => '<div class="arow"><span class="grow">' + esc(md(o.s.date) + ' ' + o.s.kind) + '<br><small>' +
-      o.l.map((t) => esc(t.name + '：' + t.ans + (t.memo ? '（' + t.memo + '）' : ''))).join('　') + '</small></span></div>').join('') + '</div>' : '<div class="empty">まだ答えがありません</div>') + '</div>';
   }
+  if (A.me.core) h += aTeachTable(klist, kind);
   // 朝練の競技（競技リーダー・主将局）
   const mySports = A.me.core ? A.sports : A.me.leaderOf;
   if (kind === '朝練' && (mySports.length || A.me.core)) {
@@ -4551,6 +4580,7 @@ const demo = (() => {
   }));
   { const a = aAtts.find((x) => x.name === '北村' && x.ans === '出席' && x.slot > aSlots.find((s) => s.date > ks(T)).id); if (a) a.req = { ans: '欠席', reason: '大学の試験', time: '', tannin: '', at: Date.now() }; }
   const aTeach = [{ slot: aSlots[8].id, name: '森先生', ans: '来られる', memo: '19時ごろから' }];
+  aSlots.filter((s) => s.date <= dd(35)).forEach((s, i) => ['林先生', '谷先生'].forEach((name, j) => { if ((i + j) % 4) aTeach.push({ slot: s.id, name, ans: ['来られる', '来られない', '未定'][(i + j * 2) % 3], memo: (i + j) % 7 === 1 ? '途中で抜けます' : '' }); }));
   const aFind = (id) => aSlots.find((s) => s.id === id);
   const attApi = {
     setTannin(id, counts, names) { const x = aFind(id); x.tn = {}; Object.keys(counts || {}).forEach((g) => { if (counts[g] > 0) x.tn[g] = counts[g]; }); if (names) x.tl = names; return { slot: x }; },
@@ -4575,7 +4605,7 @@ const demo = (() => {
         kinds: ['正規練', '朝練'], answers: { 正規練: ['出席', '遅刻', '早退', '欠席'], 朝練: ['行ける', '遅刻', '早退', '行けない'] }, tAnswers: ['来られる', '来られない', '未定'],
         sports: Object.keys(aSport), grades: ['', '学壱', '学弐', '学参', '学肆', '学伍', '学陸'],
         slots: aSlots, atts: asTeacher ? [] : aAtts, students: asTeacher ? [] : aStu,
-        sportMembers: aSport, leaders: aLead, teacherAtts: asTeacher ? aTeach : core ? aTeach : [],
+        sportMembers: aSport, leaders: aLead, teacherAtts: asTeacher ? aTeach.filter((t) => t.name === aMe) : core ? aTeach : [], teachers: core ? ['森先生', '林先生', '谷先生'] : [],
       };
     },
     saveAnswers(items) {
@@ -4763,6 +4793,7 @@ if (GAS) {
   else { auth = { u: q.get('u') || '', k: q.get('k') || '' }; openGoalLink(q.get('goal')); load(); }
 } else {
   $('#demo').hidden = false;
+  if (SAMPLE) $('#demo').textContent = '指導者の先生用の画面の見本です。名前・日付・答えは架空です。押しても保存されず、だれにも届きません。';
   openGoalLink(new URLSearchParams(location.search).get('goal'));
   load();
 }
