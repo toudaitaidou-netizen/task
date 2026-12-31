@@ -503,6 +503,12 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gslist .gst { flex: 1; min-width: 0; font-size: 14px; }
 .gslist .gst > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .gslist .ord { flex-direction: row; padding: 0; gap: 4px; }
+.gnews { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--late); border-radius: 12px; background: var(--surface); }
+.gnews h3 { margin: 0 0 6px; font-size: 15px; }
+.gnews button { display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--sunk); color: var(--ink); font: inherit; font-size: 14px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.gnews button small { display: block; color: var(--muted); font-size: 12.5px; }
+.gnews .gnall { background: transparent; color: var(--accent); text-align: center; }
+.gcom .gnewm { padding: 0 6px; border-radius: 8px; background: var(--late); color: #fff; font-size: 11px; line-height: 17px; }
 .gcom.gone { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-size: 13px; }
 .gcact { display: flex; flex-wrap: wrap; gap: 4px; }
 .gcom textarea { width: 100%; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 16px; }
@@ -724,7 +730,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
     <div class="brand" id="brand">
       <nav class="boards mainnav" id="mainNav" aria-label="切り替え">
         <button type="button" id="tab-task" aria-pressed="true" aria-expanded="false"><span id="taskName">部活タスク</span><span class="caret" id="taskCaret" aria-hidden="true" hidden>▾</span><span class="bn" id="taskBn" hidden></span></button>
-        <button type="button" id="tab-goal" data-view="goal" aria-pressed="false">目標</button>
+        <button type="button" id="tab-goal" data-view="goal" aria-pressed="false">目標<span class="bn" id="goalBn" hidden></span></button>
         <button type="button" id="tab-att" data-view="att" aria-pressed="false">出欠<span class="bn" id="attBn" hidden></span></button>
       </nav>
       <div class="bmenu" id="boardMenu" role="group" aria-label="どのタスクを見るか" hidden></div>
@@ -840,6 +846,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       <label for="gYear" class="sr">年</label>
       <select id="gYear" hidden></select>
     </div>
+    <div id="gNews" class="gnews" hidden></div>
     <div id="gBody"><div class="empty">読み込み中…</div></div>
   </section>
 
@@ -1297,6 +1304,7 @@ function useData(data, since) {
   if (board !== 'club' && !allTeams().includes(board)) board = 'club';
   fillBoards();
   if (!A && !aLoading) loadAtt();  // 出欠の「まだ答えていない」の数を、上の「出欠」に出すため
+  if (!G && !gLoading && (gPre || !REMOTE)) loadGoals();  // 自分あての新しいコメントの数を、上の「目標」に出すため（先に頼んである人だけ）
   fillScope();
   render();
   needOld();
@@ -2647,6 +2655,8 @@ document.addEventListener('drop', (e) => {
 const busy = () => (document.activeElement && document.activeElement.dataset && (document.activeElement.dataset.grd || document.activeElement.dataset.gwt)) || $('#dlg').open || $('#dayDlg').open || $('#delDlg').open || $('#gDlg').open || $('#gvDlg').open;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - lastLoad > 60000 && !busy()) load(true);
+  // 目標も、10分以上たっていたら読み直す（新しいコメントに気づけるように。混まないよう間をあける）
+  if (REMOTE && document.visibilityState === 'visible' && G && G.year === G.nowYear && !gLoading && Date.now() - gAtUse > 6e5 && !busy()) loadGoals(0, true);
 });
 setInterval(() => { if (GAS && document.visibilityState === 'visible' && !busy()) load(true); }, 120000);
 
@@ -2731,7 +2741,7 @@ function gChain(g) {
 }
 
 let gErr = null;  // 読み込みに失敗した（自動で何度も呼び直さない。「読み込み直す」で消える）
-async function loadGoals(year) {
+async function loadGoals(year, back) {  // back：画面に戻ってきたときの読み直し（入力中なら描き直さない）
   if (gLoading) return year ? gLoading.then(() => loadGoals(year)) : gLoading;  // 読み込み中に年を切り替えたら、終わってから取り直す
   gErr = null;
   // 前回の中身があれば、すぐ出す（今年の分だけ）
@@ -2753,18 +2763,57 @@ async function loadGoals(year) {
   })
     .finally(() => { gLoading = null; });
   await gLoading;
-  if (view === 'goal' && !gErr) renderGoal();
+  if (view !== 'goal') gErr = null;  // 裏で読めなかっただけなら、目標を開いたときにもう一度読む
+  gNewsRender();
+  if (view === 'goal' && !gErr && !(back && busy())) renderGoal();
 }
 function gUse(data, since) {
-    G = data;
+    G = data; gAtUse = Date.now();
     putWaits('goal', since || 0);
     if (!gWhoSet) { gWho = G.me.teacher ? null : G.me.name; gWhoSet = true; }
     if (gWho && gWho !== G_MEET && !gPerson(gWho)) gWho = null;
     if (!gMonth && D) { const [y, m] = D.today.split('-').map(Number); gMonth = G.year === y ? m : 1; }
 }
 
+/* 自分あての新しいコメント（2026-12-31 学生の要望）：上の「目標」に赤い数、目標のいちばん上に一覧。
+   どこまで読んだかは、その端末に覚える（台帳には書かない）。だれあてかは、メールで知らせる人（サーバーの addGoalComment）と同じ決まり */
+let gAtUse = 0;         // 目標の中身を受け取った時刻
+let gFresh = new Set(); // いま開いている窓で「新着」と出すコメント
+let gSeenMem = null;    // {n: 名前, at: これより前は読んだことにする, ids: 読んだコメント}
+const gForMe = (c, all, me) => !c.gone && c.by !== me && (c.owner === me || all.some((x) => x.goal === c.goal && !x.gone && x.by === me && (c.parent ? x.id === c.parent || (x.parent === c.parent && x.at < c.at) : c.by === c.owner && x.at < c.at)));
+function gSeen() {
+  if (gSeenMem && gSeenMem.n === G.me.name) return gSeenMem;
+  const s = store.get('gseen', null);
+  gSeenMem = s && s.n === G.me.name && Array.isArray(s.ids) ? s : { n: G.me.name, at: Date.now() - 7 * 864e5, ids: [] };  // 初めての端末では、この1週間の分だけ
+  store.set('gseen', gSeenMem);
+  return gSeenMem;
+}
+// c.id がないのは、前の版が残した中身を先に出しているあいだだけ
+function gNewComs() { const s = gSeen(); return G.comments.filter((c) => c.id && c.at > s.at && !s.ids.includes(c.id) && gForMe(c, G.comments, G.me.name)).sort((a, b) => b.at - a.at); }
+function gRead(cs) {
+  if (!cs.length) return;
+  const s = gSeen();
+  s.ids = s.ids.concat(cs.map((c) => c.id)).slice(-500);
+  store.set('gseen', s);
+}
+function gNewsRender() {
+  if (!G || G.year !== G.nowYear) { $('#gNews').hidden = true; return; }  // 去年の分を見ている間は、数はそのまま
+  const cs = gNewComs(), n = cs.length;
+  $('#goalBn').hidden = !n;
+  $('#goalBn').textContent = n || '';
+  if (n) $('#tab-goal').setAttribute('aria-label', '目標（新しいコメント ' + n + '件）'); else $('#tab-goal').removeAttribute('aria-label');
+  $('#gNews').hidden = !n;
+  const goals = [...new Set(cs.map((c) => c.goal))].filter(gById);
+  $('#gNews').innerHTML = !n ? '' : '<h3>新しいコメント（' + n + '件）</h3>' + goals.slice(0, 5).map((id) => {
+    const l = cs.filter((c) => c.goal === id), c = l[0], g = gById(id);
+    return '<button type="button" data-gview="' + esc(id) + '"><b>' + esc(c.by) + '</b>：' + esc(c.text.slice(0, 50)) + (c.text.length > 50 ? '…' : '') + '<small>' + esc(gAt(c.at)) + '　' + esc((g.owner === G.me.name ? '' : g.owner + 'さんの') + (g.title || gLabel(g.level))) + (l.length > 1 ? '　ほか' + (l.length - 1) + '件' : '') + '</small></button>';
+  }).join('') + (goals.length > 5 ? '<p class="lead">ほかに ' + (goals.length - 5) + 'つの目標にも届いています（読むと順に出ます）</p>' : '') + '<button type="button" class="gnall" id="gNewsAll">すべて読んだことにする</button>';
+}
+document.addEventListener('click', (e) => { if (e.target.id === 'gNewsAll') { gRead(gNewComs()); gNewsRender(); } });
+
 function renderGoal() {
   if (!G) { if (!gLoading && !gErr) loadGoals(); return; }
+  gNewsRender();
   // だれの目標か（期ごとにまとめる）
   const byKi = {};
   G.people.forEach((p) => { const k = p.ki ? p.ki.replace(/期$/, '') + '期' + (p.grade ? '（' + gGradeName(p) + '）' : '') : '期なし'; (byKi[k] = byKi[k] || []).push(p); });
@@ -3330,6 +3379,10 @@ function gOpenView(id) {
   if (!g) return;
   gViewing = g;
   gReply = ''; gComEdit = null; gComDel = '';
+  const fresh = G.year === G.nowYear ? gNewComs().filter((c) => c.goal === g.id) : [];  // 開いたら読んだことにする
+  gFresh = new Set(fresh.map((c) => c.id));
+  gRead(fresh);
+  gNewsRender();
   const mine = gIsMine(g);
   $('#gvTitle').textContent = (g.owner === G.me.name ? '' : g.owner + 'さんの') + (g.level === '月' ? g.title + 'の行動' : g.level === '時期' ? g.title + 'の目標' : gLabel(g.level));
   $('#gvUp').textContent = gChain(g);
@@ -3359,7 +3412,7 @@ function gComsRender() {
     ? '<textarea id="gceText" rows="3" maxlength="500" aria-label="コメントを直す">' + esc(gComEdit.text) + '</textarea><div class="gmact"><button type="button" class="btn" data-gcx>やめる</button><button type="button" class="btn primary" data-gcok>保存</button></div>'
     : '<p>' + esc(c.text) + '</p>');
   const one = (c) => c.gone ? '<div class="gcom gone">（このコメントは削除されました）</div>' : '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
-    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + (c.edited ? '（直しました）' : '') + '</span></div>' + body(c) + '</div>';
+    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + (c.edited ? '（直しました）' : '') + '</span>' + (gFresh.has(c.id) ? '<span class="gnewm">新着</span>' : '') + '</div>' + body(c) + '</div>';
   const ths = gThreads(gComsAll(nowId(g.id)));
   const th = gReply ? ths.find((t) => t.c.id === gReply && !t.c.gone) : null;
   if (!th) gReply = '';
