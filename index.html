@@ -503,6 +503,17 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gslist .gst { flex: 1; min-width: 0; font-size: 14px; }
 .gslist .gst > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .gslist .ord { flex-direction: row; padding: 0; gap: 4px; }
+.gcom.gone { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-size: 13px; }
+.gcact { display: flex; flex-wrap: wrap; gap: 4px; }
+.gcom textarea { width: 100%; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 16px; }
+.gcom .gmact { justify-content: flex-end; }
+/* 絵文字：窓の中では押すボタン、カードでは付いた数だけ */
+.grx { display: flex; flex-wrap: wrap; gap: 6px; }
+.grx button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 8px; font-size: 16px; min-width: 44px; min-height: 40px; }
+.grx button b { font-size: 13px; margin-left: 4px; }
+.grx button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.grxs { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.grxs i { font-style: normal; margin-right: 8px; white-space: nowrap; }
 /* 返信：元のコメントの下に、1段下げて並べる */
 .gthr { display: flex; flex-direction: column; gap: 6px; }
 .greps { display: flex; flex-direction: column; gap: 6px; margin-left: 10px; padding-left: 10px; border-left: 3px solid var(--line); }
@@ -663,6 +674,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 @media (max-width: 640px), (pointer: coarse) {
   .boards button, .bmenu button, .tabs button, .seg2 button, .filters select, .filters .qbox input, .iconbtn, .btn, .btn.sm, .gmact .btn, .take,
   .gbar select, .gmeetbar select, .abar2 select, .asport select, .meethead select, .gmonths button, .atan button, .kidlist button, .fold > summary, .gpc li button { min-height: 44px; }
+  .grx button { min-height: 44px; }
   .grepb, .gto button, .gtg { min-height: 44px; padding-inline: 12px; }
   .ideab, .sortbtn, .padd, .gadd, .quick button, .gchips button, .asel, .gpc h3 .gopen { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .sortbtn { margin-block: 3px; }
@@ -969,6 +981,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
       <p class="gvsub" id="gvUp"></p>
       <p class="gvbody" id="gvText"></p>
       <p class="grv" id="gvRev"></p>
+      <div><div class="grx" id="gvRx" role="group" aria-label="絵文字を付ける"></div><p class="gvsub" id="gvRxWho"></p></div>
       <div class="gcoms" id="gvComs"></div>
       <div class="gto" id="gvRe" hidden><span id="gvReTo"></span><button type="button" id="gvReX">返信をやめる</button></div>
       <div><label for="gvNew" id="gvNewL">コメント</label><textarea id="gvNew" rows="3" maxlength="500" placeholder="気づいたこと・応援・質問など"></textarea></div>
@@ -1118,7 +1131,7 @@ async function api(fn, ...args) {
     }
   }
 }
-const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveAnswers', 'saveTeacherAnswers', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'addSport', 'tanninSwap', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'moveGoal', 'sortGoals', 'addGoalComment', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
+const KEEP = ['addTask', 'saveTask', 'deleteTask', 'saveAnswers', 'saveTeacherAnswers', 'saveSlot', 'deleteSlot', 'confirmSlots', 'setSlotSports', 'setSportMember', 'setSportLeader', 'addSport', 'tanninSwap', 'setTannin', 'judgeRequest', 'saveGoal', 'deleteGoal', 'moveGoal', 'sortGoals', 'addGoalComment', 'editGoalComment', 'deleteGoalComment', 'reactGoal', 'sendIdea'];  // 裏で送るもの：送っている途中で画面を閉じても最後まで送る
 function api1(fn, ...args) {
   return new Promise((res, rej) => {
     if (REMOTE) {
@@ -1211,7 +1224,7 @@ function redraw(scope) {
   quietly(() => {
     if (!hasScope(scope)) return;
     if (scope === 'task' && !['goal', 'att'].includes(view)) { render(); if ($('#dayDlg').open) openDay($('#dayAdd').dataset.day); }
-    if (scope === 'goal') { if (view === 'goal') renderGoal(); if ($('#gvDlg').open && gViewing) gComsRender(); }
+    if (scope === 'goal') { if (view === 'goal') renderGoal(); if ($('#gvDlg').open && gViewing) { gComsRender(); gRxRender(); } }
     if (scope === 'att') { aRedraw(); attBadge(); }
   });
 }
@@ -2653,6 +2666,8 @@ let gEditing = null;   // 直している目標（足すときは null）
 let gNew = null;       // 足すときの {level, parent, field}
 let gViewing = null;   // 見ている（コメントの窓の）目標
 let gReply = '';       // 返信先のコメントのID（空＝ふつうのコメント）
+let gComEdit = null;   // 直しているコメント {id, text}
+let gComDel = '';      // 「本当に消す」を出しているコメントのID
 let gDelArm = false;
 let gFocus = '';       // メールから来たときに目立たせる目標
 const G_FIELDS = ['躰道の追究', '人間的成長'];
@@ -2695,7 +2710,9 @@ const gMonName = (m) => (m === 13 ? G_LAST : m + '月');
 // 年間の下は、時期・大会が先、時期を飛ばした月の行動があと
 const gSort = (a, b) => (a.level === '月' ? 1 : 0) - (b.level === '月' ? 1 : 0) || (a.level === '月' && b.level === '月' ? gMonthNo(a) - gMonthNo(b) : 0) || (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id);
 const gKids = (id) => G.goals.filter((x) => x.parent === id).sort(gSort);
-const gComs = (id) => G.comments.filter((c) => c.goal === id).sort((a, b) => a.at - b.at);
+// 数えるのは消していないコメントだけ。gComsAll は、返信が残っている「削除されました」も入る
+const gComs = (id) => gComsAll(id).filter((c) => !c.gone);
+const gComsAll = (id) => G.comments.filter((c) => c.goal === id).sort((a, b) => a.at - b.at);
 const gById = (id) => G.goals.find((x) => x.id === nowId(id));
 // 振り返りが「まだ」：その年の、もう終わった月で振り返りが空（今月の分はまだ書かなくてよい）
 function gReviewLate(g) {
@@ -2785,7 +2802,7 @@ function gListHtml(byKi, kis) {
     const gs = G.goals.filter((g) => g.owner === p.name);
     const n = (lv) => gs.filter((g) => g.level === lv).length;
     const late = gs.filter(gReviewLate).length;
-    const cm = G.comments.filter((c) => c.owner === p.name).length;
+    const cm = G.comments.filter((c) => c.owner === p.name && !c.gone).length;
     const last = gs.reduce((a, g) => Math.max(a, g.updated || 0), 0);
     return '<button type="button" class="gp' + (p.name === G.me.name ? ' me' : '') + '" data-gwho="' + esc(p.name) + '"><b>' + esc(p.name) + '</b>' +
       '<span class="gps">' + (gs.length ? '<span>目的 ' + n('目的') + '・年間 ' + n('年間') + '・時期 ' + n('時期') + '・月 ' + n('月') + '</span>' : '<span>まだ書いていません</span>') +
@@ -2800,7 +2817,7 @@ function gCardHtml(g) {
   const rev = g.level === '月' ? (String(g.review || '').trim() ? '<span class="grv">振り返り：' + esc(g.review) + '</span>' : gReviewLate(g) ? '<span class="grv miss">振り返りまだ</span>' : '') : '';
   return '<div class="gc" data-gnode="' + esc(g.id) + '"><button type="button" class="gmain" data-gview="' + esc(g.id) + '">' +
     '<span class="gl l' + esc(g.level) + '">' + esc(g.level === '月' ? g.title : gLabel(g.level)) + '</span>' + (g.level === '時期' ? '<b class="gt">' + esc(g.title) + '</b>' : '') +
-    '<span class="gb">' + esc(g.body) + '</span>' + rev + '</button>' +
+    '<span class="gb">' + esc(g.body) + '</span>' + rev + gRxText(g.id) + '</button>' +
     '<button type="button" class="gcm' + (cs ? ' has' : '') + '" data-gview="' + esc(g.id) + '" aria-label="コメント ' + cs + '件">💬' + (cs ? ' ' + cs : '') + '</button></div>';
 }
 // 足せるのは「いま書く年」だけ（サーバーも今の年に入れる）。ほかの年を見ているときは出さない
@@ -2846,7 +2863,7 @@ function gTreeHtml(name) {
   const note = mine ? '<p class="lead">' + (gs.length ? '押すと直せます。' : 'まずは上の「理想の姿」から書いてみましょう。') + '目的 → 年間目標 → 時期・大会 → 月の行動 と、下へ足していくと、行動が理想までつながります。' +
     (late ? '<b style="color:var(--late)">終わった月の振り返りが ' + late + '件まだです（「月ごと」から書けます）。</b>' : '') + '</p>' : '';
   const idealHtml = ideal
-    ? '<div class="gideal" data-gnode="' + esc(ideal.id) + '"><button type="button" class="gmain" data-gview="' + esc(ideal.id) + '"><span class="gl">理想の姿</span><span class="gb">' + esc(ideal.body) + '</span></button>' +
+    ? '<div class="gideal" data-gnode="' + esc(ideal.id) + '"><button type="button" class="gmain" data-gview="' + esc(ideal.id) + '"><span class="gl">理想の姿</span><span class="gb">' + esc(ideal.body) + '</span>' + gRxText(ideal.id) + '</button>' +
       '<button type="button" class="gcm' + (gComs(ideal.id).length ? ' has' : '') + '" data-gview="' + esc(ideal.id) + '">💬' + (gComs(ideal.id).length ? ' ' + gComs(ideal.id).length : '') + '</button></div>'
     : '<div class="gideal"><div class="gmain"><span class="gl">理想の姿</span><span class="gb" style="color:var(--muted);font-weight:500">' + (mine ? gAddBtn('理想の姿を書く', { level: '理想' }) : 'まだ書いていません') + '</span></div></div>';
   const cols = G_FIELDS.map((f, i) => {
@@ -2873,7 +2890,7 @@ function gMonthHtml(name) {
   const list = ms.filter((g) => gMonthNo(g) === gMonth).sort(gSort);
   const rows = list.length ? list.map((g) => {
     const cs = gComs(g.id).length;
-    return '<div class="gmrow" data-gnode="' + esc(g.id) + '"><p class="gchain">' + esc(gChain(g)) + '</p><b class="gb">' + esc(g.body) + '</b>' +
+    return '<div class="gmrow" data-gnode="' + esc(g.id) + '"><p class="gchain">' + esc(gChain(g)) + '</p><b class="gb">' + esc(g.body) + '</b>' + gRxText(g.id) +
       (mine
         ? '<label class="sr" for="gr-' + esc(g.id) + '">振り返り</label><textarea id="gr-' + esc(g.id) + '" data-grd="' + esc(g.id) + '" rows="2" maxlength="400" placeholder="振り返り（できたこと・できなかったこと・来月に生かすこと）">' + esc(g.id in gRevDraft ? gRevDraft[g.id] : g.review || '') + '</textarea>' +
           '<div class="gmact"><button type="button" class="btn primary" data-grev="' + esc(g.id) + '">振り返りを保存</button>' + (gReviewLate(g) ? '<span class="grv miss">振り返りまだ</span>' : '') +
@@ -3258,7 +3275,7 @@ function gMeetCard(p) {
     const cs = gComs(g.id).length;
     return '<li' + fi(g) + '><button type="button" data-gview="' + esc(g.id) + '">' + (g.level === '時期' ? '<b>' + esc(g.title) + '：</b>' : '') + esc(g.body) +
       (cs ? '<span class="gcmn">💬' + cs + '</span>' : '') +
-      (rev ? (String(g.review || '').trim() ? '<span class="grv">振り返り：' + esc(g.review) + '</span>' : '<span class="grv' + (gReviewLate(g) ? ' miss' : '') + '">' + (gReviewLate(g) ? '振り返りまだ' : '振り返りはまだ') + '</span>') : '') + '</button></li>';
+      (rev ? (String(g.review || '').trim() ? '<span class="grv">振り返り：' + esc(g.review) + '</span>' : '<span class="grv' + (gReviewLate(g) ? ' miss' : '') + '">' + (gReviewLate(g) ? '振り返りまだ' : '振り返りはまだ') + '</span>') : '') + gRxText(g.id) + '</button></li>';
   };
   const list = (arr, rev) => (arr.length ? '<ul>' + arr.map((g) => li(g, rev)).join('') + '</ul>' : '<p class="gnone">まだありません</p>');
   const yearG = gs.filter((g) => g.level === '年間').sort((a, b) => G_FIELDS.indexOf(a.field) - G_FIELDS.indexOf(b.field) || gSort(a, b));
@@ -3312,7 +3329,7 @@ function gOpenView(id) {
   const g = gById(nowId(id));
   if (!g) return;
   gViewing = g;
-  gReply = '';
+  gReply = ''; gComEdit = null; gComDel = '';
   const mine = gIsMine(g);
   $('#gvTitle').textContent = (g.owner === G.me.name ? '' : g.owner + 'さんの') + (g.level === '月' ? g.title + 'の行動' : g.level === '時期' ? g.title + 'の目標' : gLabel(g.level));
   $('#gvUp').textContent = gChain(g);
@@ -3320,6 +3337,7 @@ function gOpenView(id) {
   $('#gvRev').textContent = g.level === '月' ? (String(g.review || '').trim() ? '振り返り：' + g.review : gReviewLate(g) ? '振り返りまだ' : '') : '';
   $('#gvRev').className = 'grv' + (gReviewLate(g) ? ' miss' : '');
   gComsRender();
+  gRxRender();
   $('#gvNew').value = '';
   $('#gvMsg').textContent = '';
   $('#gvEdit').hidden = !mine;
@@ -3328,21 +3346,30 @@ function gOpenView(id) {
 // スレッド：元のコメントと、その返信（返信の返信も同じスレッド）。元が見つからない返信は、ふつうのコメントとして出す
 function gThreads(cs) {
   const tops = cs.filter((c) => !c.parent || !cs.some((x) => x.id === c.parent));
-  return tops.map((c) => ({ c, reps: c.id ? cs.filter((x) => x.parent === c.id) : [] }));
+  return tops.map((c) => ({ c, reps: c.id ? cs.filter((x) => x.parent === c.id && !x.gone) : [] })).filter((t) => !t.c.gone || t.reps.length);
 }
 function gComsRender() {
   const g = gViewing;
   const cs = gComs(nowId(g.id));
   const students = new Set(G.people.map((p) => p.name));
-  const one = (c) => '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
-    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + '</span></div><p>' + esc(c.text) + '</p></div>';
-  const ths = gThreads(cs);
-  const th = gReply ? ths.find((t) => t.c.id === gReply) : null;
+  // 自分のコメントには「直す」「消す」。直している間は、その場が入力欄になる
+  const act = (c) => (c.by !== G.me.name || !c.id || (gComEdit && gComEdit.id === c.id) ? '' : '<button type="button" class="grepb" data-gced="' + esc(c.id) + '">直す</button>' +
+    '<button type="button" class="grepb" data-gcdel="' + esc(c.id) + '"' + (gComDel === c.id ? ' style="color:var(--late)">本当に消す' : '>消す') + '</button>');
+  const body = (c) => (gComEdit && c.id && gComEdit.id === c.id
+    ? '<textarea id="gceText" rows="3" maxlength="500" aria-label="コメントを直す">' + esc(gComEdit.text) + '</textarea><div class="gmact"><button type="button" class="btn" data-gcx>やめる</button><button type="button" class="btn primary" data-gcok>保存</button></div>'
+    : '<p>' + esc(c.text) + '</p>');
+  const one = (c) => c.gone ? '<div class="gcom gone">（このコメントは削除されました）</div>' : '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
+    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + (c.edited ? '（直しました）' : '') + '</span></div>' + body(c) + '</div>';
+  const ths = gThreads(gComsAll(nowId(g.id)));
+  const th = gReply ? ths.find((t) => t.c.id === gReply && !t.c.gone) : null;
   if (!th) gReply = '';
+  // 描き直しても、直している途中の文字とカーソルを残す
+  const ta = $('#gceText'), foc = ta && document.activeElement === ta ? [ta.selectionStart, ta.selectionEnd] : null;
   // c.id がないのは、前回の中身を先に出しているあいだだけ（最新が届くと「返信する」が出る）
   $('#gvComs').innerHTML = ths.map((t) => '<div class="gthr' + (t === th ? ' on' : '') + '">' + one(t.c) +
-    (t.reps.length ? '<div class="greps">' + t.reps.map(one).join('') + '</div>' : '') +
-    (t.c.id ? '<button type="button" class="grepb" data-greply="' + esc(t.c.id) + '" aria-label="' + esc(t.c.by) + 'さんのコメントに返信する">↩ 返信する</button>' : '') + '</div>').join('');
+    (t.reps.length ? '<div class="greps">' + t.reps.map((c) => { const a = act(c); return one(c) + (a ? '<div class="gcact">' + a + '</div>' : ''); }).join('') + '</div>' : '') +
+    (t.c.id && !t.c.gone ? '<div class="gcact"><button type="button" class="grepb" data-greply="' + esc(t.c.id) + '" aria-label="' + esc(t.c.by) + 'さんのコメントに返信する">↩ 返信する</button>' + act(t.c) + '</div>' : '') + '</div>').join('');
+  if (foc && $('#gceText')) { $('#gceText').focus({ preventScroll: true }); $('#gceText').setSelectionRange(foc[0], foc[1]); }
   $('#gvRe').hidden = !th;
   $('#gvReTo').textContent = th ? '↩ ' + th.c.by + 'さんの「' + th.c.text + '」に返信' : '';
   $('#gvNewL').textContent = th ? '返信' : 'コメント';
@@ -3377,6 +3404,62 @@ function gSend() {
   gComsRender();
   renderGoal();
   toast((re ? '返信' : 'コメント') + 'を送りました');
+}
+/* 自分のコメントを直す・消す（サーバーは editGoalComment・deleteGoalComment） */
+const gComPut = (id, v) => { G.comments = G.comments.map((c) => (c.id === id ? Object.assign({}, c, v) : c)); };
+function gComSave() {
+  const e = gComEdit, c = G.comments.find((x) => x.id === e.id), text = e.text.trim();
+  if (!text) { $('#gvMsg').textContent = 'コメントを入れてください（なくすときは「消す」）'; $('#gceText').focus(); return; }
+  gComEdit = null;
+  $('#gvMsg').textContent = '';
+  if (c && !c.gone && c.text !== text) {
+    const old = { text: c.text, edited: c.edited || 0 };
+    sendLater({ key: 'gcom|' + c.id, scope: 'goal', fn: 'editGoalComment', after: c.id, args: () => [c.id, text], label: 'コメント「' + text.slice(0, 20) + '」の変更',
+      apply: () => gComPut(c.id, { text, edited: Date.now() }),
+      revert: () => gComPut(c.id, old),
+      done(r) { settled('goal', () => gComPut(c.id, { text: r.comment.text, edited: r.comment.edited || 0 })); } });
+    toast('コメントを直しました');
+  }
+  gComsRender();
+}
+// 消す：1回目で「本当に消す」に変わり、2回目で消す。返信が付いているときは「削除されました」とだけ残る
+function gComDrop(id) {
+  if (gComDel !== id) { gComDel = id; gComsRender(); const b = $('#gvComs').querySelector('[data-gcdel="' + CSS.escape(id) + '"]'); if (b) b.focus(); return; }
+  const c = G.comments.find((x) => x.id === id);
+  gComDel = '';
+  if (gReply === id) gReply = '';
+  if (!c) { gComsRender(); return; }
+  // 返信があるかは描くときに見る（gThreads）
+  sendLater({ key: 'gcom|' + id, scope: 'goal', fn: 'deleteGoalComment', after: id, args: () => [id], label: 'コメント「' + c.text.slice(0, 20) + '」を消すこと', okErr: /見つかりません/,
+    apply: () => gComPut(id, { gone: true }),
+    revert: () => gComPut(id, { gone: false }),
+    done() { settled('goal', () => gComPut(id, { gone: true, text: '' })); } });
+  gComsRender();
+  renderGoal();
+  toast('コメントを消しました');
+}
+/* 絵文字（サーバーは reactGoal。絵文字は Goals.gs の GOAL_EMOJI とそろえる）。だれでも付けられ、もう一度押すと外れる。メールは送らない */
+const G_EMOJI = [['👍', 'いいね'], ['😊', '笑顔'], ['😂', '笑う'], ['😲', '驚き'], ['📣', '応援'], ['🔥', '炎'], ['🙇', '土下座'], ['😭', '泣く']];
+const gRx = (id) => G_EMOJI.map(([e, name]) => ({ e, name, by: (G.reacts || []).filter((x) => x.goal === id && x.e.includes(e)).map((x) => x.by) }));
+const gRxText = (id) => { const l = gRx(id).filter((x) => x.by.length); return l.length ? '<span class="grxs">' + l.map((x) => '<i>' + x.e + ' ' + x.by.length + '</i>').join('') + '</span>' : ''; };
+function gRxPut(id, e, on) {
+  const had = (G.reacts || []).find((x) => x.goal === id && x.by === G.me.name) || { goal: id, by: G.me.name, e: [] };
+  G.reacts = (G.reacts || []).filter((x) => !(x.goal === id && x.by === G.me.name)).concat({ goal: id, by: G.me.name, e: had.e.filter((x) => x !== e).concat(on ? [e] : []) });
+}
+function gRxRender() {
+  const l = gRx(nowId(gViewing.id)), at = document.activeElement && document.activeElement.dataset.grx;
+  $('#gvRx').innerHTML = l.map((x) => '<button type="button" data-grx="' + x.e + '" aria-pressed="' + x.by.includes(G.me.name) + '" aria-label="' + x.name + '（' + x.by.length + '人）">' + x.e + (x.by.length ? '<b>' + x.by.length + '</b>' : '') + '</button>').join('');
+  $('#gvRxWho').textContent = l.filter((x) => x.by.length).map((x) => x.e + ' ' + x.by.join('・')).join('　');
+  if (at) $('#gvRx').querySelector('[data-grx="' + at + '"]').focus({ preventScroll: true });
+}
+function gReact(e) {
+  const g = gViewing, on = !gRx(nowId(g.id)).find((x) => x.e === e).by.includes(G.me.name);
+  sendLater({ key: 'grx|' + g.id, scope: 'goal', fn: 'reactGoal', after: (gById(g.id) || g).wait ? g.id : '', args: () => [nowId(g.id), e, on], label: '絵文字 ' + e,
+    apply: () => gRxPut(nowId(g.id), e, on),
+    revert: () => gRxPut(nowId(g.id), e, !on),
+    done() { settled('goal', () => gRxPut(nowId(g.id), e, on)); } });
+  gRxRender();
+  renderGoal();
 }
 // 返信先を選ぶ・やめる（書きかけの文は残す）
 function gReplyTo(id) {
@@ -3464,7 +3547,19 @@ $('#gEv').oninput = () => gAskUpdate('時期');
 $('#gEvChips').onclick = (e) => { const b = e.target.closest('[data-gev]'); if (b) { $('#gEv').value = b.dataset.gev; gAskUpdate('時期'); $('#gText').focus(); } };
 $('#gvClose').onclick = $('#gvCancel').onclick = () => $('#gvDlg').close();
 $('#gvSend').onclick = gSend;
-$('#gvComs').onclick = (e) => { const b = e.target.closest('[data-greply]'); if (b) gReplyTo(b.dataset.greply); };
+$('#gvComs').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.gcdel) { gComDrop(d.gcdel); return; }
+  gComDel = '';
+  if (d.greply) gReplyTo(d.greply);
+  if (d.gced) { const c = G.comments.find((x) => x.id === d.gced); if (c) { gComEdit = { id: c.id, text: c.text }; gComsRender(); $('#gceText').focus(); } }
+  if ('gcx' in d) { gComEdit = null; $('#gvMsg').textContent = ''; gComsRender(); }
+  if ('gcok' in d) gComSave();
+};
+$('#gvComs').oninput = (e) => { if (e.target.id === 'gceText' && gComEdit) gComEdit.text = e.target.value; };
+$('#gvRx').onclick = (e) => { const b = e.target.closest('[data-grx]'); if (b) gReact(b.dataset.grx); };
 $('#gvReX').onclick = () => gReplyTo('');
 $('#gvEdit').onclick = () => { const g = gViewing; $('#gvDlg').close(); gOpenEdit(gById(g.id) || g); };
 
@@ -4539,6 +4634,7 @@ const demo = (() => {
   const gComments = [{ id: 'c1', at: Date.now() - 864e5, goal: 'G0004', owner: '石田', by: '森先生', text: '海老は腰の高さを意識すると安定します。動画を撮って見比べてみましょう。' },
     { id: 'c2', parent: 'c1', at: Date.now() - 5e7, goal: 'G0004', owner: '石田', by: '石田', text: 'ありがとうございます！次の稽古で撮ってみます。' },
     { id: 'c3', at: Date.now() - 4e7, goal: 'G0004', owner: '石田', by: '上野', text: '一緒に練習しましょう！' }];
+  const gReacts = [{ goal: 'G0004', by: '森先生', e: ['🔥'] }, { goal: 'G0004', by: '上野', e: ['👍', '🔥'] }, { goal: 'G0001', by: '青山', e: ['📣'] }];
   const gPeople = [['青山', '24'], ['石田', '24'], ['上野', '25'], ['北村', '25'], ['坂井', '26'], ['小野', '26']]
     .map(([name, ki], i) => ({ name, ki, grade: GY - 1999 - Number(ki), dept: '', group: String(i % 3 + 1) }));
   const teamUnits = { 新歓首脳: ['新歓首脳', '新歓代表', 'SNS', 'パンフ', 'PV', 'パワポ', '看板デザイン', 'ビラ', '企画・看板組み立て', '新入生係', 'ご飯・会計', '演武', 'デジタル'] };
@@ -4678,7 +4774,7 @@ const demo = (() => {
       if ('cat' in change || 'unit' in change) tasks.concat(draft).filter((x) => x.parent === id).forEach((x) => { x.cat = t.cat || ''; x.unit = t.unit || ''; });
       return { task: t, note };
     },
-    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, groupNames: { 1: 'ひまわり', 2: '海老の会' }, goals, comments: gComments }; },
+    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, groupNames: { 1: 'ひまわり', 2: '海老の会' }, goals, comments: gComments, reacts: gReacts }; },
     saveGoal(item) {
       if (me.teacher) throw new Error('目標を書けるのは部員だけです（指導者はコメントで）');
       if (item.id) {
@@ -4719,6 +4815,14 @@ const demo = (() => {
       const before = root ? [g.owner, root.by].concat(gComments.filter((x) => x.parent === replyTo).map((x) => x.by)) : me.name === g.owner ? gComments.filter((x) => x.goal === id).map((x) => x.by) : [g.owner];
       gComments.push(c);
       return { comment: c, sent: [...new Set(before)].filter((n) => n !== me.name) };
+    },
+    editGoalComment(id, text) { const c = gComments.find((x) => x.id === id); Object.assign(c, { text, edited: Date.now() }); return { comment: c }; },
+    deleteGoalComment(id) { Object.assign(gComments.find((x) => x.id === id), { gone: true, text: '' }); return { deleted: id }; },
+    reactGoal(id, e, on) {
+      let x = gReacts.find((r) => r.goal === id && r.by === me.name);
+      if (!x) { x = { goal: id, by: me.name, e: [] }; gReacts.push(x); }
+      x.e = x.e.filter((k) => k !== e).concat(on ? [e] : []);
+      return x;
     },
     deleteTask(id) {
       const all = tasks.concat(draft);
