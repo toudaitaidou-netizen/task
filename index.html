@@ -469,6 +469,11 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .gp .gps .late { color: var(--late); font-weight: 700; }
 .gp .gps .cm { color: var(--accent); font-weight: 700; }
 .gp.me { border-color: var(--accent); border-width: 2px; }
+.atgoal { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--surface); }  /* 指導者の出欠：自分の目標 */
+.atgoal h3 { margin: 0 0 6px; font-size: 15px; }
+.atgoal h3 small { margin-left: 8px; color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.atgoal p { margin: 0 0 6px; font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
+.atgoal .gmact { flex-wrap: wrap; }
 .gkih { margin: 14px 0 8px; font-size: 15px; color: var(--muted); }
 /* 月ごと */
 .gmonths { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
@@ -856,6 +861,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
   </section>
 
   <section id="v-att" class="att" aria-labelledby="tab-att" hidden>
+    <div id="aGoal" class="atgoal" hidden></div>
     <div class="calbar">
       <div class="seg2" id="aModeSeg" role="group" aria-label="出欠の見方"></div>
       <span class="amb" id="aMonthBar"><button class="nav" id="aPrev" type="button" aria-label="前の月">‹</button><h2 id="aMTitle" class="num"></h2><button class="nav" id="aNext" type="button" aria-label="次の月">›</button><span class="seg2 akind" id="aKindSeg" role="group" aria-label="表示する練習"></span></span>
@@ -1309,7 +1315,7 @@ function useData(data, since) {
   if (board !== 'club' && !allTeams().includes(board)) board = 'club';
   fillBoards();
   if (!A && !aLoading) loadAtt();  // 出欠の「まだ答えていない」の数を、上の「出欠」に出すため
-  if (!G && !gLoading && (gPre || !REMOTE)) loadGoals();  // 自分あての新しいコメントの数を、上の「目標」に出すため（先に頼んである人だけ）
+  if (!G && !gLoading && (gPre || !REMOTE || D.me.teacher)) loadGoals();  // 自分あての新しいコメントの数を、上の「目標」に出すため（先に頼んである人だけ）。指導者は、出欠のタブに自分の目標を出すためいつも
   fillScope();
   render();
   needOld();
@@ -2667,7 +2673,7 @@ setInterval(() => { if (GAS && document.visibilityState === 'visible' && !busy()
 
 /* ---------- 個人年間目標（目標のタブ） ---------- */
 // 1人ずつ：理想の姿 → 目的（躰道の追究／人間的成長）→ 年間目標 → 時期・大会の目標 → 月の行動（＋振り返り）
-// 全員が全員分を見られる。書けるのは本人の分だけ。コメントはだれでも（指導者も）。サーバーは Goals.gs
+// 部員の分は全員が見られる。指導者の分は指導者どうしだけ（サーバーが部員には渡さない）。書けるのは本人の分だけ。コメントはだれでも（指導者も）。サーバーは Goals.gs
 let G = null;          // goalData の中身
 let gLoading = null;
 let gWho = null;       // 見ている人（null＝みんなの一覧）
@@ -2717,8 +2723,10 @@ const G_ASK = {
 const G_ASK_LAST = { 4: '部に何を残したいか／最も良い姿で卒部するために何をすべきか', 3: '次期執行代として何をすべきか', 2: '新たに何に挑戦するか' };
 const G_KANJI = ['', '壱', '弐', '参', '肆', '伍', '陸'];
 const gGradeName = (p) => (p && p.grade ? '学' + G_KANJI[p.grade] : '');
-const gPerson = (n) => (G ? G.people.find((p) => p.name === n) : null);
-const gIsMine = (g) => !!(G && !G.me.teacher && g.owner === G.me.name);
+const gTeachers = () => (G && G.teachers) || [];  // 指導者の画面だけに入ってくる
+const gPerson = (n) => (G ? G.people.find((p) => p.name === n) || gTeachers().find((p) => p.name === n) : null);
+const gIsTeacher = (n) => gTeachers().some((p) => p.name === n);
+const gIsMine = (g) => !!(G && g.owner === G.me.name);
 // 「1年後」（1年たったときの姿）は月の段の13番目として扱う。月は埋まっていない月があってよい
 const G_LAST = '1年後';
 const gMonthNo = (g) => (g.title === G_LAST ? 13 : Number(String(g.title || '').replace('月', '')) || 0);
@@ -2771,6 +2779,7 @@ async function loadGoals(year, back) {  // back：画面に戻ってきたとき
   await gLoading;
   if (view !== 'goal') gErr = null;  // 裏で読めなかっただけなら、目標を開いたときにもう一度読む
   gNewsRender();
+  aGoalRender();
   if (view === 'goal' && !gErr && !(back && busy())) renderGoal();
 }
 function gUse(data, since) {
@@ -2824,13 +2833,13 @@ function renderGoal() {
   const byKi = {};
   G.people.forEach((p) => { const k = p.ki ? p.ki.replace(/期$/, '') + '期' + (p.grade ? '（' + gGradeName(p) + '）' : '') : '期なし'; (byKi[k] = byKi[k] || []).push(p); });
   const kis = Object.keys(byKi).sort();
-  $('#gWho').innerHTML = '<option value="">みんなの一覧</option><option value="' + G_MEET + '">振り返り会（グループ・月ごと）</option>' + kis.map((k) => '<optgroup label="' + esc(k) + '">' +
+  $('#gWho').innerHTML = '<option value="">みんなの一覧</option><option value="' + G_MEET + '">振り返り会（グループ・月ごと）</option>' + (gTeachers().length ? '<optgroup label="指導陣（学生の画面には出ません）">' + gTeachers().map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + (p.name === G.me.name ? '（自分）' : '') + '</option>').join('') + '</optgroup>' : '') + kis.map((k) => '<optgroup label="' + esc(k) + '">' +
     byKi[k].map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + (p.name === G.me.name ? '（自分）' : '') + '</option>').join('') + '</optgroup>').join('');
   $('#gWho').value = gWho || '';
   $('#gModeSeg').hidden = !gWho || gWho === G_MEET;
   // 振り返り会への入口（一覧には大きいボタンがあるので出さない）。振り返り会の中では、自分の目標へ戻るボタンになる
   const back = gWho === G_MEET;
-  $('#gMeetBtn').hidden = !gWho || (back && G.me.teacher);
+  $('#gMeetBtn').hidden = !gWho;
   $('#gMeetBtn').textContent = back ? '‹ 自分の目標' : '振り返り会';
   $('#gMeetBtn').dataset.gwho = back ? G.me.name : G_MEET;
   document.querySelectorAll('[data-gmode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gmode === gMode)));
@@ -2853,7 +2862,7 @@ function gListHtml(byKi, kis) {
     ? '<p class="lead">部員一人ひとりの' + G.year + '年の目標です。名前を押すと、理想の姿から月ごとの行動までのつながりが見られます。気になったところを押すとコメントでき、本人にメールで届きます。</p>'
     : '<p class="lead">みんなの' + G.year + '年の目標です。名前を押すと中身が見られます（書き換えられるのは自分の分だけ）。</p>';
   const meetBtn = '<p><button type="button" class="btn primary" data-gwho="' + G_MEET + '">振り返り会を開く（グループ・月ごとに並べて見る）</button></p>';
-  return lead + meetBtn + kis.map((k) => '<h3 class="gkih">' + esc(k) + '</h3><div class="gppl">' + byKi[k].map((p) => {
+  const cards = (l) => '<div class="gppl">' + l.map((p) => {
     const gs = G.goals.filter((g) => g.owner === p.name);
     const n = (lv) => gs.filter((g) => g.level === lv).length;
     const late = gs.filter(gReviewLate).length;
@@ -2863,8 +2872,30 @@ function gListHtml(byKi, kis) {
       '<span class="gps">' + (gs.length ? '<span>目的 ' + n('目的') + '・年間 ' + n('年間') + '・時期 ' + n('時期') + '・月 ' + n('月') + '</span>' : '<span>まだ書いていません</span>') +
       (late ? '<span class="late">振り返りまだ ' + late + '</span>' : '') + (cm ? '<span class="cm">💬 ' + cm + '</span>' : '') +
       (last ? '<span>更新 ' + esc(gAt(last).split(' ')[0]) + '</span>' : '') + '</span></button>';
-  }).join('') + '</div>').join('');
+  }).join('') + '</div>';
+  return (gTeachers().length ? '<h3 class="gkih">指導陣の目標（学生の画面には出ません）</h3><p class="lead">指導者どうしで見て、コメントできます。自分の名前を押すと書けます。</p>' + cards(gTeachers()) + '<h3 class="gkih">部員の目標</h3>' : '') +
+    lead + meetBtn + kis.map((k) => '<h3 class="gkih">' + esc(k) + '</h3>' + cards(byKi[k])).join('');
 }
+// 指導者の出欠のタブ：自分の目標と、指導陣の目標への入口（書く・見るのは目標のタブ）
+function aGoalRender() {
+  const on = !!(G && G.me.teacher && gTeachers().length);
+  $('#aGoal').hidden = !on;
+  if (!on) return;
+  const gs = G.goals.filter((g) => g.owner === G.me.name), ideal = gs.find((g) => g.level === '理想'), ys = gs.filter((g) => g.level === '年間').sort(gSort);
+  const cut = (t) => { t = String(t).trim(); return esc(t.length > 60 ? t.slice(0, 60) + '…' : t); };
+  $('#aGoal').innerHTML = '<h3>自分の目標<small>指導陣で見合えます（学生の画面には出ません）</small></h3>' +
+    (ideal ? '<p><b>理想の姿</b>　' + cut(ideal.body) + '</p>' : '') + ys.slice(0, 3).map((g) => '<p><b>' + G.year + '年</b>　' + cut(g.body) + '</p>').join('') + (ys.length > 3 ? '<p>ほか ' + (ys.length - 3) + '件</p>' : '') +
+    (gs.length ? '' : '<p>まだ書いていません。学生と同じ形（理想の姿 → 目的 → 年間の目標 → 月の行動）で書けます。</p>') +
+    '<div class="gmact"><button type="button" class="btn primary" data-agoal="me">' + (gs.length ? '自分の目標を見る・直す' : '自分の目標を書く') + '</button><button type="button" class="btn" data-agoal="all">指導陣の目標を見る</button></div>';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-agoal]');
+  if (!b) return;
+  gWho = b.dataset.agoal === 'me' ? G.me.name : null;
+  gWhoSet = true; gFocus = ''; gMode = 'tree';
+  $('#tab-goal').click();
+  window.scrollTo(0, 0);
+});
 
 // 1つの目標（カード）。押すと見る・コメントの窓。右の💬は件数
 function gCardHtml(g) {
@@ -2910,10 +2941,10 @@ function gNodeHtml(g, mine) {
 }
 function gTreeHtml(name) {
   const p = gPerson(name) || { name };
-  const mine = !G.me.teacher && name === G.me.name;
+  const mine = name === G.me.name;
   const gs = G.goals.filter((g) => g.owner === name);
   const ideal = gs.find((g) => g.level === '理想');
-  const head = '<h2 class="gwhoh">' + esc(name) + (mine ? '（自分）' : '') + '<small>' + esc([p.ki ? p.ki.replace(/期$/, '') + '期' : '', gGradeName(p), G.year + '年'].filter(Boolean).join('・')) + '</small></h2>';
+  const head = '<h2 class="gwhoh">' + esc(name) + (mine ? '（自分）' : '') + '<small>' + esc([gIsTeacher(name) ? '学生の画面には出ません' : '', p.ki ? p.ki.replace(/期$/, '') + '期' : '', gGradeName(p), G.year + '年'].filter(Boolean).join('・')) + '</small></h2>';
   const late = gs.filter(gReviewLate).length;
   const note = mine ? '<p class="lead">' + (gs.length ? '押すと直せます。' : 'まずは上の「理想の姿」から書いてみましょう。') + '目的 → 年間目標 → 時期・大会 → 月の行動 と、下へ足していくと、行動が理想までつながります。' +
     (late ? '<b style="color:var(--late)">終わった月の振り返りが ' + late + '件まだです（「月ごと」から書けます）。</b>' : '') + '</p>' : '';
@@ -2934,7 +2965,7 @@ function gTreeHtml(name) {
 
 // 月ごと：その月の行動と振り返りを並べる。自分の分はその場で振り返りを書ける
 function gMonthHtml(name) {
-  const mine = !G.me.teacher && name === G.me.name;
+  const mine = name === G.me.name;
   const ms = G.goals.filter((g) => g.owner === name && g.level === '月');
   const btns = Array.from({ length: 13 }, (_, i) => i + 1).map((m) => {
     const here = ms.filter((g) => gMonthNo(g) === m);
@@ -3063,7 +3094,7 @@ function gOpenEdit(g, spec) {
 function gAskUpdate(lv) {
   lv = lv || (gEditing ? gEditing.level : gNew.level);
   const me = gPerson(G.me.name) || {};
-  let ask = G_HINT[lv] || '';
+  let ask = lv === '目的' && G.me.teacher ? '指導者としてこの部に関わる目的は何ですか。部や学生をどうしていきたいか、自分がどうなりたいか。' : G_HINT[lv] || '';
   if (lv === '時期') {
     const ev = $('#gEv').value.trim();
     const a = ev === '代替わりまで' ? G_ASK_LAST[me.grade] || G_ASK_LAST[2] : G_ASK[ev];
@@ -3734,6 +3765,7 @@ const aHead = (s) => '<b>' + esc(md(s.date)) + '</b> <span class="ak k' + (s.kin
 const ansText = (a) => a.ans + (a.time ? ' ' + a.time : '') + (a.reason ? '（' + a.reason + '）' : '');
 
 function renderAtt() {
+  aGoalRender();
   if (!A) { $('#aBody').innerHTML = '<div class="empty">読み込み中…</div>'; if (!aLoading) loadAtt(); return; }
   aInitMonth();
   const modes = aModes();
@@ -4672,7 +4704,7 @@ const demo = (() => {
     { name: '二段審査', kind: '審査', start: dd(37), end: dd(37), next: false },
     { name: '春合宿', kind: '合宿', start: dd(106), end: dd(109), next: true },
   ];
-  // ?as=teacher で指導者として見る（目標のタブだけ）
+  // ?as=teacher で指導者として見る（出欠と目標のタブ）
   const asTeacher = new URLSearchParams(location.search).get('as') === 'teacher';
   const asStudent = new URLSearchParams(location.search).get('as') === 'student';  // ?as=student：タスクなしの部員（学壱）
   const me = asTeacher ? { name: '森先生', dept: '', core: false, boss: false, teams: [], units: [], teacher: true }
@@ -4713,6 +4745,14 @@ const demo = (() => {
   const gComments = [{ id: 'c1', at: Date.now() - 864e5, goal: 'G0004', owner: '石田', by: '森先生', text: '海老は腰の高さを意識すると安定します。動画を撮って見比べてみましょう。' },
     { id: 'c2', parent: 'c1', at: Date.now() - 5e7, goal: 'G0004', owner: '石田', by: '石田', text: 'ありがとうございます！次の稽古で撮ってみます。' },
     { id: 'c3', at: Date.now() - 4e7, goal: 'G0004', owner: '石田', by: '上野', text: '一緒に練習しましょう！' }];
+  const gTeach = ['森先生', '林先生', '谷先生'];  // 指導陣の目標（指導者の画面だけに出す）
+  {
+    gAddD('林先生', '理想', null, '', '', '学生が自分で考えて動けるように、待てる指導者');
+    const b = gAddD('林先生', '目的', null, '躰道の追究', '', '基本の動きを言葉で伝えられるようになる');
+    const y = gAddD('林先生', '年間', b, '', '', '学弐全員の運足を見て、1人ずつ課題を伝える');
+    gAddD('林先生', '月', y, '', '4月', '月2回は稽古に行く');
+    gComments.push({ id: 'c9', at: Date.now() - 5e7, goal: y.id, owner: '林先生', by: '谷先生', text: '分担して見ましょう。' });
+  }
   const gReacts = [{ goal: 'G0004', by: '森先生', e: ['🔥'] }, { goal: 'G0004', by: '上野', e: ['👍', '🔥'] }, { goal: 'G0001', by: '青山', e: ['📣'] }];
   const gPeople = [['青山', '24'], ['石田', '24'], ['上野', '25'], ['北村', '25'], ['坂井', '26'], ['小野', '26']]
     .map(([name, ki], i) => ({ name, ki, grade: GY - 1999 - Number(ki), dept: '', group: String(i % 3 + 1) }));
@@ -4853,9 +4893,8 @@ const demo = (() => {
       if ('cat' in change || 'unit' in change) tasks.concat(draft).filter((x) => x.parent === id).forEach((x) => { x.cat = t.cat || ''; x.unit = t.unit || ''; });
       return { task: t, note };
     },
-    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, groupNames: { 1: 'ひまわり', 2: '海老の会' }, goals, comments: gComments, reacts: gReacts }; },
+    goalData() { return { me: { name: me.name, teacher: !!me.teacher, core: !!me.core }, year: GY, nowYear: GY, years: [GY], people: gPeople, teachers: me.teacher ? gTeach.map((name) => ({ name })) : [], groupNames: { 1: 'ひまわり', 2: '海老の会' }, goals: goals.filter((g) => me.teacher || !gTeach.includes(g.owner)), comments: gComments.filter((c) => me.teacher || !gTeach.includes(c.owner)), reacts: gReacts }; },
     saveGoal(item) {
-      if (me.teacher) throw new Error('目標を書けるのは部員だけです（指導者はコメントで）');
       if (item.id) {
         const g = goals.find((x) => x.id === item.id);
         ['title', 'body', 'review'].forEach((k) => { if (item[k] != null) g[k] = item[k]; });
