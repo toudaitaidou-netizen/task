@@ -518,6 +518,11 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .grx button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 8px; font-size: 16px; min-width: 44px; min-height: 40px; }
 .grx button b { font-size: 13px; margin-left: 4px; }
 .grx button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.gcrx { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.gcrx button { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 2px 8px; font-size: 15px; min-width: 44px; min-height: 36px; }
+.gcrx button b { font-size: 12.5px; margin-left: 4px; }
+.gcrx button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.gcrxw { font-size: 12.5px; color: var(--muted); }
 .grxs { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); }
 .grxs i { font-style: normal; margin-right: 8px; white-space: nowrap; }
 /* 返信：元のコメントの下に、1段下げて並べる */
@@ -680,7 +685,7 @@ body.big .gpc .gideal1, body.big .gpc li .grv { font-size: 16px; }
 @media (max-width: 640px), (pointer: coarse) {
   .boards button, .bmenu button, .tabs button, .seg2 button, .filters select, .filters .qbox input, .iconbtn, .btn, .btn.sm, .gmact .btn, .take,
   .gbar select, .gmeetbar select, .abar2 select, .asport select, .meethead select, .gmonths button, .atan button, .kidlist button, .fold > summary, .gpc li button { min-height: 44px; }
-  .grx button { min-height: 44px; }
+  .grx button, .gcrx button { min-height: 44px; }
   .grepb, .gto button, .gtg { min-height: 44px; padding-inline: 12px; }
   .ideab, .sortbtn, .padd, .gadd, .quick button, .gchips button, .asel, .gpc h3 .gopen { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .sortbtn { margin-block: 3px; }
@@ -2677,6 +2682,7 @@ let gNew = null;       // 足すときの {level, parent, field}
 let gViewing = null;   // 見ている（コメントの窓の）目標
 let gReply = '';       // 返信先のコメントのID（空＝ふつうのコメント）
 let gComEdit = null;   // 直しているコメント {id, text}
+let gRxOpen = '';     // 絵文字を選ぶ欄を開いているコメントのID
 let gComDel = '';      // 「本当に消す」を出しているコメントのID
 let gDelArm = false;
 let gFocus = '';       // メールから来たときに目立たせる目標
@@ -3378,7 +3384,7 @@ function gOpenView(id) {
   const g = gById(nowId(id));
   if (!g) return;
   gViewing = g;
-  gReply = ''; gComEdit = null; gComDel = '';
+  gReply = ''; gComEdit = null; gComDel = ''; gRxOpen = '';
   const fresh = G.year === G.nowYear ? gNewComs().filter((c) => c.goal === g.id) : [];  // 開いたら読んだことにする
   gFresh = new Set(fresh.map((c) => c.id));
   gRead(fresh);
@@ -3406,13 +3412,20 @@ function gComsRender() {
   const cs = gComs(nowId(g.id));
   const students = new Set(G.people.map((p) => p.name));
   // 自分のコメントには「直す」「消す」。直している間は、その場が入力欄になる
-  const act = (c) => (c.by !== G.me.name || !c.id || (gComEdit && gComEdit.id === c.id) ? '' : '<button type="button" class="grepb" data-gced="' + esc(c.id) + '">直す</button>' +
+  // 付いている絵文字（押すと自分の分を付け外し）と、「絵文字」を押したときの選ぶ欄
+  const rx = (c) => {
+    if (!c.id || c.gone) return '';
+    const l = gRx(c.id), on = l.filter((x) => x.by.length), show = gRxOpen === c.id ? l : on;
+    return show.length ? '<div class="gcrx" role="group" aria-label="' + esc(c.by) + 'さんのコメントへの絵文字">' + show.map((x) => '<button type="button" data-gcrx="' + esc(c.id) + '" data-e="' + x.e + '" aria-pressed="' + x.by.includes(G.me.name) + '" aria-label="' + x.name + '（' + x.by.length + '人）">' + x.e + (x.by.length ? '<b>' + x.by.length + '</b>' : '') + '</button>').join('') + '</div>' +
+      (on.length ? '<div class="gcrxw">' + on.map((x) => x.e + ' ' + esc(x.by.join('・'))).join('　') + '</div>' : '') : '';
+  };
+  const act = (c) => (!c.id || (gComEdit && gComEdit.id === c.id) ? '' : '<button type="button" class="grepb" data-gcrxo="' + esc(c.id) + '" aria-expanded="' + (gRxOpen === c.id) + '" aria-label="' + esc(c.by) + 'さんのコメントに絵文字を付ける">' + (gRxOpen === c.id ? '閉じる' : '😊 絵文字') + '</button>') + (c.by !== G.me.name || !c.id || (gComEdit && gComEdit.id === c.id) ? '' : '<button type="button" class="grepb" data-gced="' + esc(c.id) + '">直す</button>' +
     '<button type="button" class="grepb" data-gcdel="' + esc(c.id) + '"' + (gComDel === c.id ? ' style="color:var(--late)">本当に消す' : '>消す') + '</button>');
   const body = (c) => (gComEdit && c.id && gComEdit.id === c.id
     ? '<textarea id="gceText" rows="3" maxlength="500" aria-label="コメントを直す">' + esc(gComEdit.text) + '</textarea><div class="gmact"><button type="button" class="btn" data-gcx>やめる</button><button type="button" class="btn primary" data-gcok>保存</button></div>'
     : '<p>' + esc(c.text) + '</p>');
   const one = (c) => c.gone ? '<div class="gcom gone">（このコメントは削除されました）</div>' : '<div class="gcom' + (c.by === g.owner ? ' own' : '') + '"><div class="gch"><b>' + esc(c.by) + '</b>' +
-    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + (c.edited ? '（直しました）' : '') + '</span>' + (gFresh.has(c.id) ? '<span class="gnewm">新着</span>' : '') + '</div>' + body(c) + '</div>';
+    (!students.has(c.by) ? '<span class="gtch">指導者</span>' : '') + '<span>' + esc(gAt(c.at)) + (c.edited ? '（直しました）' : '') + '</span>' + (gFresh.has(c.id) ? '<span class="gnewm">新着</span>' : '') + '</div>' + body(c) + rx(c) + '</div>';
   const ths = gThreads(gComsAll(nowId(g.id)));
   const th = gReply ? ths.find((t) => t.c.id === gReply && !t.c.gone) : null;
   if (!th) gReply = '';
@@ -3492,7 +3505,7 @@ function gComDrop(id) {
   toast('コメントを消しました');
 }
 /* 絵文字（サーバーは reactGoal。絵文字は Goals.gs の GOAL_EMOJI とそろえる）。だれでも付けられ、もう一度押すと外れる。メールは送らない */
-const G_EMOJI = [['👍', 'いいね'], ['😊', '笑顔'], ['😂', '笑う'], ['😲', '驚き'], ['📣', '応援'], ['🔥', '炎'], ['🙇', '土下座'], ['😭', '泣く']];
+const G_EMOJI = [['👍', 'いいね'], ['😊', '笑顔'], ['😂', '笑う'], ['😲', '驚き'], ['📣', '応援'], ['🔥', '炎'], ['🙇', '土下座'], ['😭', '泣く'], ['✨', 'きらきら'], ['❤️', 'ハート']];
 const gRx = (id) => G_EMOJI.map(([e, name]) => ({ e, name, by: (G.reacts || []).filter((x) => x.goal === id && x.e.includes(e)).map((x) => x.by) }));
 const gRxText = (id) => { const l = gRx(id).filter((x) => x.by.length); return l.length ? '<span class="grxs">' + l.map((x) => '<i>' + x.e + ' ' + x.by.length + '</i>').join('') + '</span>' : ''; };
 function gRxPut(id, e, on) {
@@ -3513,6 +3526,17 @@ function gReact(e) {
     done() { settled('goal', () => gRxPut(nowId(g.id), e, on)); } });
   gRxRender();
   renderGoal();
+}
+// コメントに絵文字（保存のしかたは目標と同じ。目標IDのかわりにコメントIDを送る）
+function gComReact(id, e) {
+  const on = !gRx(id).find((x) => x.e === e).by.includes(G.me.name);
+  gRxOpen = '';
+  sendLater({ key: 'grx|' + id, scope: 'goal', fn: 'reactGoal', after: id, args: () => [id, e, on], label: 'コメントへの絵文字 ' + e,
+    apply: () => gRxPut(id, e, on),
+    revert: () => gRxPut(id, e, !on),
+    done() { settled('goal', () => gRxPut(id, e, on)); } });
+  gComsRender();
+  const b = $('#gvComs').querySelector('[data-gcrxo="' + CSS.escape(id) + '"]'); if (b) b.focus({ preventScroll: true });
 }
 // 返信先を選ぶ・やめる（書きかけの文は残す）
 function gReplyTo(id) {
@@ -3606,6 +3630,8 @@ $('#gvComs').onclick = (e) => {
   const d = b.dataset;
   if (d.gcdel) { gComDrop(d.gcdel); return; }
   gComDel = '';
+  if (d.gcrxo) { gRxOpen = gRxOpen === d.gcrxo ? '' : d.gcrxo; gComsRender(); const x = $('#gvComs').querySelector('[data-gcrxo="' + CSS.escape(d.gcrxo) + '"]'); if (x) x.focus({ preventScroll: true }); }
+  if (d.gcrx) gComReact(d.gcrx, d.e);
   if (d.greply) gReplyTo(d.greply);
   if (d.gced) { const c = G.comments.find((x) => x.id === d.gced); if (c) { gComEdit = { id: c.id, text: c.text }; gComsRender(); $('#gceText').focus(); } }
   if ('gcx' in d) { gComEdit = null; $('#gvMsg').textContent = ''; gComsRender(); }
